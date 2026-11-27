@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "jsxImportSource": "solid-js",
+    "types": [
+      "bun",
+      "vite/client"
+    ]
+  },
+  "include": [
+    "src/gui.tsx"
+  ],
+  "exclude": []
+}

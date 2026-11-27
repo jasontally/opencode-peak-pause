@@ -1,0 +1,62 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+.yarn/
+
+# Logs and debug output
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+bun-error.log
+.opencode/
+.opencode-tmp/
+.opencode-cache/
+
+# Coverage and test artifacts
+coverage/
+.nyc_output/
+*.lcov
+test-results/
+playwright-report/
+blob-report/
+.playwright/
+
+# Build caches and intermediate output
+.turbo/
+.vite/
+.cache/
+.tsbuildinfo
+*.tsbuildinfo
+*.tgz
+*.tar.gz
+
+# Environment and local secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+secrets.json
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+*.swo
+*~
+
+# Local worktrees and temporary files
+tmp/
+temp/
+*.tmp
+
+# The GUI bundle is committed on purpose: OpenCode loads
+# ./gui-experimental from dist when the package is installed.

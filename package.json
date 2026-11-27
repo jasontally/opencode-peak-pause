@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "opencode-peak-pause",
+  "version": "0.1.0",
+  "description": "Pause OpenCode model requests during provider peak-pricing windows",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./rpc": "./src/rpc.ts",
+    "./tui": "./src/tui.tsx",
+    "./gui-experimental": "./dist/gui-experimental.cjs"
+  },
+  "files": [
+    "src",
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tui.json && tsc --noEmit -p tsconfig.gui.json",
+    "build:gui": "vite build"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.4.2",
+    "effect": "4.1.0",
+    "@opencode/schema": "2.4.2"
+  },
+  "devDependencies": {
+    "@opentui/core": "0.9.9",
+    "@opentui/solid": "0.9.9",
+    "@types/bun": "1.4.5",
+    "solid-js": "1.9.20",
+    "typescript": "7.1.0-beta",
+    "vite": "7.3.8",
+    "vite-plugin-solid": "2.11.17"
+  },
+  "peerDependencies": {
+    "@opentui/core": ">=0.6.6",
+    "@opentui/solid": ">=0.6.6",
+    "solid-js": ">=1.9.0"
+  }
+}
