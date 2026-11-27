@@ -663,3 +663,5 @@ function readSessionID(input: unknown): string | undefined {
   const value = (input as { sessionID?: unknown }).sessionID
   return typeof value === "string" ? value : undefined
 }
+
+export default Plugin
