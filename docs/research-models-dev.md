@@ -86,7 +86,33 @@ time-priced entries that lists a cache price lists only `cache.read` and no
 write lifetimes. DeepSeek and `opencode-go` are in that group; their
 `capabilities.cache.implicit` is true but carries no lifetime. Peak Pause falls
 back to 5 minutes for them, or to an explicit `settings.cache.ttl` in OpenCode
-configuration when present. The price side of the same map is dropped
+configuration when present.
+
+## Cross-version cache-lifetime check
+
+I checked whether the older catalog or a canonical-model join could supply the
+missing lifetime.
+
+- The v1 `api.json` has `cache_write` as a **price** and no lifetime keys. It
+  adds nothing.
+- In v2, none of the 56 time-priced models has a direct `cache.write` lifetime.
+- Joining on `canonical_id` finds a lifetime for 45 of the 56 time-priced models
+  and 403 of the 964 peak-or-tier models.
+- Every one of those 45 time-priced matches comes from a single third-party
+  reseller, `doubleword` (`5m`, `1h`). **Zero** come from the model's own
+  canonical provider. The reseller price is for its explicit cache, not the
+  provider's default cache.
+- The source TOML for DeepSeek says: `Context caching (automatic disk cache, no
+  write price, no TTL)`. DeepSeek's public guide says cache is cleared
+  "usually within a few hours to a few days" when no longer used. There is no
+  fixed value.
+- Anthropic-style explicit caches do have reliable `5m`/`1h` keys, and those
+  joins are safe. They are not the peak-priced set.
+
+Conclusion: do not use a reseller's explicit TTL for an implicit provider
+cache. Keep the 5-minute fallback; it is conservative, and an explicit
+`settings.cache.ttl` still overrides it. Measuring the implicit lifetime would
+require repeated cache-hit probes over hours or days, not a catalog join. The price side of the same map is dropped
 by `packages/core/src/models-dev.ts:351` (`opencode has one cache write price:
 the first TTL listed`).
 

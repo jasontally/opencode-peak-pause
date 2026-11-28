@@ -29,7 +29,9 @@ that read or wrote the prompt cache.
 
 Most peak-priced entries, including DeepSeek and `opencode-go`, list only a
 cache read price and no lifetime. For them the fallback is 5 minutes unless an
-OpenCode `settings.cache.ttl` names one.
+OpenCode `settings.cache.ttl` names one. A canonical-model join was checked and
+rejected: it only finds a third-party reseller's explicit-cache lifetime, not
+the provider's implicit-cache lifetime. See the research note.
 
 ## Command
 
