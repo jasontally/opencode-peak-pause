@@ -100,7 +100,6 @@ export default Plugin.define({
         id: "toggle",
         title: ctx.t("command"),
         description: ctx.t("commandDescription"),
-        slash: { name: "peak" },
         run: () => {
           void toggle(ctx.sessions.current()?.id)
         },

@@ -70,7 +70,7 @@ export default Plugin.define({
           id: `${PLUGIN_ID}.command`,
           title: "Peak Pause",
           description: "Resume this session, or turn Peak Pause on or off",
-          slash: { name: "peak" },
+          palette: true,
           run: async () => {
             const route = context.ui.router.current()
             const sessionID = route?.type === "session" ? route.sessionID : undefined

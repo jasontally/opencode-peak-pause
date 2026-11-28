@@ -542,6 +542,27 @@ export const Plugin = define({
       .pipe(Effect.orDie)
     publish = registration
 
+    yield* ctx.command
+      .transform((editor) => {
+        editor.add({
+          name: "peak",
+          description: "Resume this session, or toggle Peak Pause on or off",
+          execute: ({ sessionID }) =>
+            Effect.gen(function* () {
+              const result = yield* toggle(sessionID)
+              yield* ctx.session
+                .synthetic({
+                  sessionID: Session.ID.make(sessionID),
+                  text: result.message,
+                  resume: false,
+                  metadata: { source: "peak-pause" },
+                })
+                .pipe(Effect.catchCause(warning("failed to report the Peak Pause command")))
+            }),
+        })
+      })
+      .pipe(Effect.orDie)
+
     yield* ctx.session.hook("model.request", (event) => guard(event))
     yield* ctx.session.hook("experimental.idle", (event) => idle(event.sessionID))
 

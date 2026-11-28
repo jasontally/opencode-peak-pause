@@ -22,7 +22,8 @@ function makeHost(queue: Queue.Queue<unknown>) {
   const hooks: Record<string, Hook> = {}
   const emitted: unknown[] = []
   let handlers: Record<string, (input: unknown) => Effect.Effect<unknown, unknown>> = {}
-  const calls = { synthetic: 0 }
+  const calls = { synthetic: 0, notices: [] as string[] }
+  const commands: Array<{ name: string; execute: (input: { sessionID: string }) => Effect.Effect<void, never, never> }> = []
 
   const storage = {
     get: (key: string) => Effect.sync(() => store.get(key)),
@@ -56,9 +57,17 @@ function makeHost(queue: Queue.Queue<unknown>) {
       },
       context: () => Effect.succeed([]),
       get: () => Effect.succeed({ id: "ses_test" }),
-      synthetic: () =>
+      synthetic: (input: { text: string }) =>
         Effect.sync(() => {
           calls.synthetic += 1
+          calls.notices.push(input.text)
+        }),
+    },
+    command: {
+      transform: (callback: (editor: { add: (command: (typeof commands)[number]) => void }) => void) =>
+        Effect.sync(() => {
+          callback({ add: (command) => commands.push(command) })
+          return { dispose: Effect.void }
         }),
     },
     rpc: {
@@ -81,7 +90,7 @@ function makeHost(queue: Queue.Queue<unknown>) {
     },
   }
 
-  return { host, store, hooks, emitted, calls, handlers: () => handlers }
+  return { host, store, hooks, emitted, calls, commands, handlers: () => handlers }
 }
 
 const yieldUntil = (check: () => Effect.Effect<boolean>) =>
@@ -262,6 +271,23 @@ describe("Peak Pause lifecycle", () => {
           yield* yieldUntil(() => Effect.sync(() => !fake.store.has("session:ses_test")))
           yield* Effect.yieldNow
           expect(fake.store.has("session:ses_test")).toBe(false)
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    )
+  })
+
+  test("the server command toggles Peak Pause and reports in the session", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<unknown>()
+          const fake = makeHost(queue)
+          yield* Plugin.effect(fake.host as never)
+          const command = fake.commands.find((entry) => entry.name === "peak")
+          expect(command).toBeDefined()
+          yield* command!.execute({ sessionID: "ses_test" })
+          expect(fake.store.get("settings")).toEqual({ enabled: false })
+          expect(fake.calls.notices.at(-1)).toContain("Peak Pause disabled")
         }),
       ).pipe(Effect.provide(TestClock.layer())),
     )

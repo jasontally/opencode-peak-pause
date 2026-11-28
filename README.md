@@ -33,7 +33,8 @@ OpenCode `settings.cache.ttl` names one.
 
 ## Command
 
-`/peak` is the only command and takes no arguments:
+`/peak` is a server command. Every client, including the mobile app, lists it
+from the server. It takes no arguments:
 
 | State | Action |
 | --- | --- |
@@ -48,7 +49,12 @@ the next `/peak` enables it again. This is the only path to the disabled state.
 The TUI shows a 15-second toast when a pause starts, a persistent
 `prompt.footer.status` line while paused, and a success toast on resume. The
 desktop GUI shows the same toast with a **Resume** button and a persistent
-composer pill. Neither steals focus with a modal.
+composer pill. The server command adds a short synthetic notice to the session,
+so the mobile app shows the result without starting a model turn.
+
+If `/peak` is missing on a client, reload the config or restart that client. The
+desktop **Settings > Extensions > Plugins** switch turns off only the desktop UI;
+to unload the server plugin, prefix its ID with `-` in `plugins`.
 
 No configuration is required. Optional plugin options are not read.
 
