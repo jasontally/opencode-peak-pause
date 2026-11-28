@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { Effect, Exit, Fiber } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
-import { cacheTTL, extractRules, fetchRules, hasTimeCondition, parseDurationMs } from "../src/catalog.js"
+import { extractRules, fetchRules, hasTimeCondition } from "../src/catalog.js"
 
 const body = {
   "opencode-go": {
@@ -56,35 +56,20 @@ describe("hasTimeCondition", () => {
 })
 
 describe("extractRules", () => {
-  test("keeps only time-conditioned multipliers and the shortest cache TTL", () => {
+  test("keeps only time-conditioned multipliers", () => {
     const rules = extractRules(body)
     expect(rules).toHaveLength(1)
     expect(rules[0]).toMatchObject({
       providerID: "opencode-go",
       modelID: "deepseek-v4.1-flash",
-      cacheTtlMs: 5 * 60_000,
     })
     expect(rules[0]!.multipliers).toHaveLength(1)
+    expect(rules[0]).not.toHaveProperty("cacheTtlMs")
   })
 
   test("survives a malformed catalog", () => {
     expect(extractRules("nope")).toEqual([])
     expect(extractRules({ p: 42 })).toEqual([])
-  })
-})
-
-describe("cache TTL", () => {
-  test("parses models.dev durations", () => {
-    expect(parseDurationMs("5m")).toBe(5 * 60_000)
-    expect(parseDurationMs("1h")).toBe(60 * 60_000)
-    expect(parseDurationMs("12h")).toBe(12 * 60 * 60_000)
-    expect(parseDurationMs("nope")).toBeUndefined()
-  })
-
-  test("takes the shortest listed TTL", () => {
-    expect(cacheTTL({ write: { "1h": 4, "5m": 2.5 } })).toBe(5 * 60_000)
-    expect(cacheTTL({ write: 2.5 })).toBeUndefined()
-    expect(cacheTTL(undefined)).toBeUndefined()
   })
 })
 

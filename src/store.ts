@@ -11,8 +11,6 @@ export const Deferral = Schema.Struct({
   modelID: Schema.String,
   /** When the request was parked. */
   createdAt: Schema.Number,
-  /** Cache lifetime used for this decision. */
-  ttlMs: Schema.Number,
   /** Last step that read or wrote the prompt cache. */
   lastCacheUseAt: Schema.Number,
   /** True when the cache outlives the wait until off-peak. */

@@ -12,11 +12,6 @@ const SourceModel = Schema.Struct({
   id: Schema.String,
   cost: Schema.optional(
     Schema.Struct({
-      text: Schema.optional(
-        Schema.Struct({
-          input: Schema.optional(Schema.Struct({ cache: Schema.optional(Schema.Json) })),
-        }),
-      ),
       multipliers: Schema.optional(Schema.Array(Schema.Json)),
     }),
   ),
@@ -42,40 +37,6 @@ export function hasTimeCondition(when: Schema.Json): boolean {
   })
 }
 
-const UNIT_MS: Readonly<Record<string, number>> = {
-  ms: 1,
-  s: 1_000,
-  m: 60_000,
-  h: 3_600_000,
-  d: 86_400_000,
-}
-
-/** Parses models.dev's `5m`, `30m`, `1h`, `12h`, `1d` cache lifetimes. */
-export function parseDurationMs(value: string): number | undefined {
-  const match = /^(\d+)(ms|s|m|h|d)$/.exec(value)
-  if (!match) return undefined
-  const amount = Number(match[1])
-  const unit = UNIT_MS[match[2]!]
-  if (!Number.isFinite(amount) || amount <= 0 || unit === undefined) return undefined
-  return amount * unit
-}
-
-/**
- * Shortest cache lifetime the catalog lists for a model. OpenCode sends one TTL
- * per request, and the catalog lists the alternatives; the shortest is the safe
- * assumption when the configuration names none.
- */
-export function cacheTTL(cache: Schema.Json | undefined): number | undefined {
-  if (typeof cache !== "object" || cache === null || Array.isArray(cache)) return undefined
-  const write = (cache as Readonly<Record<string, Schema.Json>>)["write"]
-  if (typeof write !== "object" || write === null || Array.isArray(write)) return undefined
-  const values = Object.keys(write).flatMap((key) => {
-    const duration = parseDurationMs(key)
-    return duration === undefined ? [] : [duration]
-  })
-  return values.length === 0 ? undefined : Math.min(...values)
-}
-
 /**
  * Builds rules from a decoded models.dev v2 catalog body. A model with no
  * time-of-day multiplier is dropped, as are multipliers this plugin cannot use.
@@ -99,7 +60,6 @@ export function extractRules(body: unknown): Rule[] {
       rules.push({
         providerID,
         modelID: model.value.id || key,
-        cacheTtlMs: cacheTTL(model.value.cost?.text?.input?.cache),
         multipliers,
       })
     }

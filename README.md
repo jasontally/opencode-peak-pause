@@ -12,26 +12,21 @@ no holiday calendar, and no schedule to maintain. See
 1. Before each primary model request, Peak Pause reads the model's
    `cost.multipliers` from the models.dev v2 catalog.
 2. If a surcharge applies (`factor > 1`), it compares the wait until off-peak
-   with the model's prompt-cache lifetime.
-3. Cache outlives the wait, or there is no cache to protect: park the request.
-   The request is not sent and no provider timeout starts. At off-peak, the same
-   request continues.
-4. Cache dies before off-peak: let the current turn reach its idle boundary,
-   then park the next prompt. This never interrupts a model call.
+   with a fixed five-minute cache window.
+3. The cache outlives the wait, or there is no cache to protect: park the
+   request. The request is not sent and no provider timeout starts. At
+   off-peak, the same request continues.
+4. The cache dies before off-peak: let the current turn reach its idle
+   boundary, then park the next prompt. This never interrupts a model call.
 5. A request parked when the plugin stops is resumed after restart with a
    synthetic continuation at the tail of the session, so the old prefix stays
    cacheable.
 
-Cache lifetime comes from the model's `settings.cache.ttl`, then the provider's
-`settings.cache.ttl`, then the shortest `cache.write` lifetime models.dev lists
-(`5m`, `30m`, `1h`, `12h`), then 5 minutes. Cache age comes from the last step
-that read or wrote the prompt cache.
-
-Most peak-priced entries, including DeepSeek and `opencode-go`, list only a
-cache read price and no lifetime. For them the fallback is 5 minutes unless an
-OpenCode `settings.cache.ttl` names one. A canonical-model join was checked and
-rejected: it only finds a third-party reseller's explicit-cache lifetime, not
-the provider's implicit-cache lifetime. See the research note.
+The cache window is fixed at five minutes. Cache age still comes from the last
+step that read or wrote the prompt cache. The plugin does not read model or
+provider TTL settings, and it does not join other catalogs for a lifetime.
+models.dev has no reliable lifetime for the peak-priced models, so a fixed
+conservative value is the simplest correct choice. See the research note.
 
 ## Command
 
@@ -132,7 +127,7 @@ bun run build:gui
 Layout:
 
 - `src/peak.ts` — models.dev condition evaluator and next off-peak time.
-- `src/catalog.ts` — HTTP fetch, bounded body, schema decode, cache TTL.
+- `src/catalog.ts` — HTTP fetch, bounded body, schema decode, rule extraction.
 - `src/policy.ts` — pure pause, drain, or allow decision.
 - `src/store.ts` — plugin storage schemas.
 - `src/index.ts` — model.request hold, KV recovery, RPC, events.

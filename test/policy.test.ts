@@ -6,7 +6,6 @@ import { readSession, readSettings, stateJson } from "../src/store.js"
 const deepseek: Rule = {
   providerID: "opencode-go",
   modelID: "deepseek-v4.1-flash",
-  cacheTtlMs: 5 * 60_000,
   multipliers: [
     {
       when: {
@@ -74,8 +73,8 @@ describe("decide", () => {
   test("holds when the cache outlives the wait", () => {
     const result = decide({
       ...base,
-      cache: { lastUseAt: at("2026-11-27T03:45:00Z"), ttlMs: 60 * 60_000 },
-      now: at("2026-11-27T03:50:00Z"),
+      cache: { lastUseAt: at("2026-11-27T03:56:00Z") },
+      now: at("2026-11-27T03:58:00Z"),
     })
     expect(result).toMatchObject({ action: "hold", cacheSurvives: true })
   })
@@ -83,7 +82,7 @@ describe("decide", () => {
   test("drains the turn when the cache dies before off-peak", () => {
     const result = decide({
       ...base,
-      cache: { lastUseAt: at("2026-11-27T01:28:00Z"), ttlMs: 5 * 60_000 },
+      cache: { lastUseAt: at("2026-11-27T01:28:00Z") },
       now: at("2026-11-27T01:30:00Z"),
     })
     expect(result).toEqual({ action: "drain" })
@@ -92,7 +91,36 @@ describe("decide", () => {
   test("holds when the cache is already gone", () => {
     const result = decide({
       ...base,
-      cache: { lastUseAt: at("2026-11-27T02:00:00Z"), ttlMs: 5 * 60_000 },
+      cache: { lastUseAt: at("2026-11-27T02:50:00Z") },
+      now: at("2026-11-27T03:00:00Z"),
+    })
+    expect(result).toMatchObject({ action: "hold", cacheSurvives: false })
+  })
+
+  test("applies the five-minute window at its edges", () => {
+    const now = at("2026-11-27T03:58:00Z")
+    expect(decide({ ...base, cache: { lastUseAt: now - 299_000 }, now })).toEqual({ action: "drain" })
+    expect(decide({ ...base, cache: { lastUseAt: now - 300_000 }, now })).toMatchObject({
+      action: "hold",
+      cacheSurvives: false,
+    })
+    expect(decide({ ...base, cache: { lastUseAt: now - 301_000 }, now })).toMatchObject({
+      action: "hold",
+      cacheSurvives: false,
+    })
+  })
+
+  test("the remaining cache may equal the wait", () => {
+    const now = at("2026-11-27T03:58:00Z")
+    const result = decide({ ...base, cache: { lastUseAt: now - 180_000 }, now })
+    expect(result).toMatchObject({ action: "hold", cacheSurvives: true })
+  })
+
+  test("phase armed holds with a dead cache", () => {
+    const result = decide({
+      ...base,
+      phase: "armed",
+      cache: { lastUseAt: at("2026-11-27T02:00:00Z") },
       now: at("2026-11-27T03:00:00Z"),
     })
     expect(result).toMatchObject({ action: "hold", cacheSurvives: false })

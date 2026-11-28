@@ -1,11 +1,12 @@
 import { nextOffPeak, read, type Rule } from "./peak.js"
 import type { Phase } from "./store.js"
 
+/** Fixed cache lifetime assumption. models.dev has no reliable lifetime for the peak-priced models. */
+export const CACHE_WINDOW_MS = 5 * 60_000
+
 export interface CacheState {
   /** Last step that read or wrote the prompt cache. */
   readonly lastUseAt: number
-  /** Cache lifetime for the model. */
-  readonly ttlMs: number
 }
 
 export type Decision =
@@ -54,7 +55,7 @@ export function decide(input: Input): Decision {
 
   const wait = until.getTime() - input.now
   const cache = input.cache
-  const remaining = cache === undefined ? 0 : cache.ttlMs - (input.now - cache.lastUseAt)
+  const remaining = cache === undefined ? 0 : CACHE_WINDOW_MS - (input.now - cache.lastUseAt)
   const survives = cache !== undefined && remaining >= wait
 
   if (input.phase === "armed") {

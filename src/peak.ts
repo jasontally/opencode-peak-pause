@@ -16,8 +16,6 @@ export interface Rule extends Schema.Schema.Type<typeof Rule> {}
 export const Rule = Schema.Struct({
   providerID: Schema.String,
   modelID: Schema.String,
-  /** Shortest cache lifetime the catalog lists for this model, when it lists one. */
-  cacheTtlMs: Schema.optional(Schema.Number),
   multipliers: Schema.Array(Multiplier),
 })
 

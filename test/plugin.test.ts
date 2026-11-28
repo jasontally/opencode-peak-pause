@@ -205,7 +205,6 @@ describe("Peak Pause lifecycle", () => {
               providerID: "p",
               modelID: "m",
               createdAt: 0,
-              ttlMs: 300_000,
               lastCacheUseAt: 0,
               cacheSurvives: false,
             },

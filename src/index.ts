@@ -1,9 +1,8 @@
-import { Provider } from "@opencode/plugin/effect"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { RpcRegistration } from "@opencode/plugin/effect/rpc"
 import { Session } from "@opencode/schema/session"
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, FiberMap, Option, Result, Schema, Stream } from "effect"
-import { CATALOG_URL, fetchRules, parseDurationMs } from "./catalog.js"
+import { CATALOG_URL, fetchRules } from "./catalog.js"
 import { PLUGIN_ID } from "./id.js"
 import { decide, type CacheState } from "./policy.js"
 import { nextOffPeak, read, Rule } from "./peak.js"
@@ -23,9 +22,9 @@ import {
 type Emitter = RpcRegistration<typeof PeakPauseRpc>
 
 const CATALOG_KEY = "catalog"
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000
+const CATALOG_TTL_MS = 24 * 60 * 60 * 1000
+const RESUME_FALLBACK_MS = 5 * 60 * 1000
 const RETRY_MS = 5 * 60 * 1000
-const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000
 const POLL_MS = 5 * 60 * 1000
 const RECOVERY_LIMIT_MS = 8 * 24 * 60 * 60 * 1000
 const SESSION_RETRY_MS = 30_000
@@ -74,7 +73,6 @@ export const Plugin = define({
     const cache = new Map<string, CacheState>()
     const seeded = new Set<string>()
     const models = new Map<string, LiveModel>()
-    const ttlByModel = new Map<string, number>()
     const fibers = yield* FiberMap.make<string>()
 
     const sessionKey = (sessionID: string) => SESSION_PREFIX + sessionID
@@ -131,7 +129,7 @@ export const Plugin = define({
 
     const refresh = Effect.fn("PeakPausePlugin.refresh")(function* () {
       const now = yield* Clock.currentTimeMillis
-      if (now - fetchedAt < CACHE_TTL_MS) return
+      if (now - fetchedAt < CATALOG_TTL_MS) return
       if (now - attemptedAt < RETRY_MS) return
       attemptedAt = now
       const next = yield* fetchRules({ source: CATALOG_URL, userAgent }).pipe(Effect.option)
@@ -145,44 +143,9 @@ export const Plugin = define({
       }
       rules = next.value
       fetchedAt = now
-      ttlByModel.clear()
       yield* ctx.storage
         .set(CATALOG_KEY, { at: fetchedAt, rules })
         .pipe(Effect.catchCause(warning("failed to cache the models.dev catalog")))
-    })
-
-    const resolveCacheTTL = Effect.fn("PeakPausePlugin.cacheTTL")(function* (
-      providerID: string,
-      modelID: string,
-      rule: Rule | undefined,
-    ) {
-      const key = `${providerID}/${modelID}`
-      const cached = ttlByModel.get(key)
-      if (cached !== undefined) return cached
-      const listed = yield* ctx.model.list().pipe(Effect.option)
-      if (Option.isSome(listed)) {
-        const model = listed.value.data.find(
-          (entry) => entry.providerID === providerID && entry.modelID === modelID,
-        )
-        const explicit = model?.settings?.cache?.ttl
-        const parsed = explicit === undefined ? undefined : parseDurationMs(explicit)
-        if (parsed !== undefined) {
-          ttlByModel.set(key, parsed)
-          return parsed
-        }
-      }
-      const provider = yield* ctx.provider.get({ providerID: Provider.ID.make(providerID) }).pipe(Effect.option)
-      if (Option.isSome(provider)) {
-        const ttl = provider.value.data.settings?.cache?.ttl
-        const parsed = ttl === undefined ? undefined : parseDurationMs(ttl)
-        if (parsed !== undefined) {
-          ttlByModel.set(key, parsed)
-          return parsed
-        }
-      }
-      const fallback = rule?.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS
-      ttlByModel.set(key, fallback)
-      return fallback
     })
 
     const seedCache = Effect.fn("PeakPausePlugin.seedCache")(function* (sessionID: string) {
@@ -197,9 +160,7 @@ export const Plugin = define({
         const message = messages.value[index]!
         if (message.type !== "assistant" || !message.tokens) continue
         if (message.tokens.cache.read + message.tokens.cache.write <= 0) continue
-        const rule = findRule(message.model.providerID, message.model.id)
-        const ttlMs = yield* resolveCacheTTL(message.model.providerID, message.model.id, rule)
-        const entry = { lastUseAt: Number(message.time.completed ?? message.time.created), ttlMs }
+        const entry = { lastUseAt: Number(message.time.completed ?? message.time.created) }
         cache.set(sessionID, entry)
         seeded.add(sessionID)
         return entry
@@ -252,14 +213,11 @@ export const Plugin = define({
 
       const state = yield* readState(event.sessionID)
       const now = yield* Clock.currentTimeMillis
-      const rule = findRule(event.model.providerID, event.model.id)
-      const ttlMs = yield* resolveCacheTTL(event.model.providerID, event.model.id, rule)
       const label = `${event.model.providerID}/${event.model.id}`
       const deferral: Deferral = {
         providerID: event.model.providerID,
         modelID: event.model.id,
         createdAt: now,
-        ttlMs,
         lastCacheUseAt: action.cache?.lastUseAt ?? now,
         cacheSurvives: action.cacheSurvives,
       }
@@ -503,7 +461,7 @@ export const Plugin = define({
             ...state,
             phase: undefined,
             deferral: undefined,
-            overrideUntil: until ?? now + DEFAULT_CACHE_TTL_MS,
+            overrideUntil: until ?? now + RESUME_FALLBACK_MS,
           })
           yield* setPaused(sessionID, undefined)
           yield* release(sessionID)
@@ -605,9 +563,7 @@ export const Plugin = define({
             if (event.data.tokens.cache.read + event.data.tokens.cache.write <= 0) return
             const model = models.get(event.data.sessionID)
             if (!model) return
-            const rule = findRule(model.providerID, model.modelID)
-            const ttlMs = yield* resolveCacheTTL(model.providerID, model.modelID, rule)
-            cache.set(event.data.sessionID, { lastUseAt: event.created, ttlMs })
+            cache.set(event.data.sessionID, { lastUseAt: event.created })
           }).pipe(Effect.catchCause(warning("Peak Pause event handling failed"))),
         ),
         Effect.forkScoped({ startImmediately: true }),
