@@ -1,12 +1,13 @@
 import { define } from "@opencode/plugin/effect/plugin"
 import type { RpcRegistration } from "@opencode/plugin/effect/rpc"
 import { Session } from "@opencode/schema/session"
-import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, FiberMap, Option, Result, Schema, Stream } from "effect"
+import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, FiberMap, Option, Result, Schema, Semaphore, Stream } from "effect"
 import { CATALOG_URL, fetchRules } from "./catalog.js"
 import { PLUGIN_ID } from "./id.js"
 import { decide, type CacheState } from "./policy.js"
 import { nextOffPeak, read, Rule } from "./peak.js"
 import { PeakPauseRpc, type PauseView, type Snapshot } from "./rpc.js"
+import { pauseTitle, stripPauseTitle } from "./title.js"
 import {
   decodeSessionState,
   readSession,
@@ -74,6 +75,7 @@ export const Plugin = define({
     const seeded = new Set<string>()
     const models = new Map<string, LiveModel>()
     const fibers = yield* FiberMap.make<string>()
+    const titleLock = yield* Semaphore.make(1)
 
     const sessionKey = (sessionID: string) => SESSION_PREFIX + sessionID
     const userAgent = `opencode/${ctx.app.channel}/${ctx.app.version}/${ctx.app.name}`
@@ -169,12 +171,49 @@ export const Plugin = define({
       return undefined
     })
 
+    const applyPauseTitle = Effect.fn("PeakPausePlugin.applyPauseTitle")(function* (
+      sessionID: string,
+      until: number,
+    ) {
+      yield* titleLock.withPermits(1)(
+        Effect.gen(function* () {
+          if (!pauses.has(sessionID)) return
+          const session = yield* ctx.session.get({ sessionID: Session.ID.make(sessionID) }).pipe(Effect.option)
+          if (Option.isNone(session) || !session.value.title) return
+          const next = pauseTitle(session.value.title, until - (yield* Clock.currentTimeMillis))
+          if (next === session.value.title) return
+          yield* ctx.session
+            .update({ sessionID: Session.ID.make(sessionID), title: next })
+            .pipe(Effect.catchCause(warning("failed to update the Peak Pause title")))
+        }),
+      )
+    })
+
+    const restorePauseTitle = Effect.fn("PeakPausePlugin.restorePauseTitle")(function* (sessionID: string) {
+      yield* titleLock.withPermits(1)(
+        Effect.gen(function* () {
+          const session = yield* ctx.session.get({ sessionID: Session.ID.make(sessionID) }).pipe(Effect.option)
+          if (Option.isNone(session) || !session.value.title) return
+          const next = stripPauseTitle(session.value.title)
+          if (next === session.value.title || next === "") return
+          yield* ctx.session
+            .update({ sessionID: Session.ID.make(sessionID), title: next })
+            .pipe(Effect.catchCause(warning("failed to restore the Peak Pause title")))
+        }),
+      )
+    })
+
     const setPaused = Effect.fn("PeakPausePlugin.setPaused")(function* (
       sessionID: string,
       pause: PauseView | undefined,
     ) {
-      if (pause) pauses.set(sessionID, pause)
-      else pauses.delete(sessionID)
+      if (pause) {
+        pauses.set(sessionID, pause)
+        if (pause.until > (yield* Clock.currentTimeMillis)) yield* applyPauseTitle(sessionID, pause.until)
+        return
+      }
+      pauses.delete(sessionID)
+      yield* restorePauseTitle(sessionID)
     })
 
     const release = (sessionID: string) => {
@@ -249,6 +288,10 @@ export const Plugin = define({
           if (!latest) return
           const target = nextOffPeak(latest, new Date(time))
           if (!target) return
+          const activePause = pauses.get(event.sessionID)
+          if (activePause && activePause.until !== target.getTime()) {
+            yield* setPaused(event.sessionID, { ...activePause, until: target.getTime() })
+          }
           const outcome = yield* Effect.raceFirst(
             Effect.sleep(Duration.millis(Math.max(1, target.getTime() - time))).pipe(Effect.as("timeout" as const)),
             Deferred.await(waiter).pipe(Effect.as("resume" as const)),
@@ -371,16 +414,16 @@ export const Plugin = define({
         if (pause.phase !== "armed") continue
         const [providerID, modelID] = parseModel(pause.model)
         const rule = findRule(providerID, modelID)
-        if (!rule) continue
+        if (!rule && rules.length === 0) continue
         const state = yield* readState(sessionID)
         if (state.phase !== "armed" && state.phase !== "drain") continue
-        if (read(rule, new Date(now)).peak) {
+        if (rule && read(rule, new Date(now)).peak) {
           // A drain restored after a restart has no live turn to finish.
           if (state.phase === "drain") yield* writeState(sessionID, { ...state, phase: "armed" })
           continue
         }
         yield* writeState(sessionID, { ...state, phase: undefined })
-        pauses.delete(sessionID)
+        yield* setPaused(sessionID, undefined)
         changed = true
       }
       if (changed) yield* emit()
@@ -475,7 +518,7 @@ export const Plugin = define({
           if (pause.phase !== "armed") continue
           const state = yield* readState(id)
           yield* writeState(id, { ...state, phase: undefined, deferral: undefined })
-          pauses.delete(id)
+          yield* setPaused(id, undefined)
         }
         yield* releaseAll
         yield* emit()
@@ -554,7 +597,7 @@ export const Plugin = define({
               yield* stopFiber(event.data.sessionID)
               yield* release(event.data.sessionID)
               waiters.delete(event.data.sessionID)
-              pauses.delete(event.data.sessionID)
+              yield* setPaused(event.data.sessionID, undefined)
               const state = yield* readState(event.data.sessionID)
               yield* writeState(event.data.sessionID, { ...state, phase: undefined, deferral: undefined })
               yield* emit()
@@ -592,7 +635,7 @@ export const Plugin = define({
           if (state.deferral) {
             const rule = findRule(state.deferral.providerID, state.deferral.modelID)
             const until = rule ? nextOffPeak(rule, new Date()) : undefined
-            pauses.set(sessionID, {
+            yield* setPaused(sessionID, {
               sessionID,
               model: label || `${state.deferral.providerID}/${state.deferral.modelID}`,
               until: until?.getTime() ?? 0,
@@ -603,10 +646,13 @@ export const Plugin = define({
               onlyIfMissing: true,
             })
           } else if (state.phase) {
-            pauses.set(sessionID, {
+            const [providerID, modelID] = state.model ? parseModel(state.model) : ["", ""]
+            const rule = findRule(providerID, modelID)
+            const until = rule ? nextOffPeak(rule, new Date()) : undefined
+            yield* setPaused(sessionID, {
               sessionID,
               model: label,
-              until: 0,
+              until: until?.getTime() ?? 0,
               cacheSurvives: false,
               phase: "armed",
             })
@@ -631,6 +677,34 @@ export const Plugin = define({
     }).pipe(
       Effect.catchCause(warning("Peak Pause refresh loop failed")),
       Effect.forkScoped({ startImmediately: true }),
+    )
+
+    const titles = Effect.fn("PeakPausePlugin.titles")(function* () {
+      while (true) {
+        yield* Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis
+          let delay = 60_000
+          for (const [id, pause] of pauses) {
+            const remaining = pause.until - now
+            if (remaining <= 0) continue
+            yield* applyPauseTitle(id, pause.until)
+            if (remaining <= 60_000) delay = 1_000
+          }
+          yield* Effect.sleep(Duration.millis(delay))
+        }).pipe(
+          Effect.catchCause((cause) =>
+            warning("Peak Pause title loop failed")(cause).pipe(Effect.andThen(Effect.sleep(Duration.seconds(60)))),
+          ),
+        )
+      }
+    })
+    yield* titles().pipe(Effect.forkScoped({ startImmediately: true }))
+
+    // Removing or reloading the plugin must not leave a paused title behind.
+    yield* Effect.addFinalizer(() =>
+      Effect.forEach([...pauses.keys()], restorePauseTitle, { discard: true }).pipe(
+        Effect.catchCause(warning("failed to restore pause titles on unload")),
+      ),
     )
   }),
 })

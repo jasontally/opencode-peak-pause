@@ -43,6 +43,13 @@ Pause and resume are per session. Enable and disable are global. On a session
 that is not paused, `/peak` therefore disables Peak Pause for every session;
 the next `/peak` enables it again. This is the only path to the disabled state.
 
+While paused, the session title becomes
+`⏸ Peak paused 4h · <original title>`. It counts down in hours, then minutes,
+then seconds. The marker is restored on resume. It is not part of the model
+context. This is the only pause indicator the mobile client can show. Normal
+plugin unload restores it through a finalizer; a hard process kill can leave it
+until the plugin starts again and refreshes or restores it.
+
 The TUI shows a 15-second toast when a pause starts, a persistent
 `prompt.footer.status` line while paused, and a success toast on resume. The
 desktop GUI shows the same toast with a **Resume** button and a persistent
@@ -132,3 +139,4 @@ Layout:
 - `src/store.ts` — plugin storage schemas.
 - `src/index.ts` — model.request hold, KV recovery, RPC, events.
 - `src/tui.tsx`, `src/gui.tsx` — toast and status strip.
+- `src/title.ts` — compact pause countdown for the session title.

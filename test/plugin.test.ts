@@ -23,6 +23,7 @@ function makeHost(queue: Queue.Queue<unknown>) {
   const emitted: unknown[] = []
   let handlers: Record<string, (input: unknown) => Effect.Effect<unknown, unknown>> = {}
   const calls = { synthetic: 0, notices: [] as string[] }
+  let title = "Test session"
   const commands: Array<{ name: string; execute: (input: { sessionID: string }) => Effect.Effect<void, never, never> }> = []
 
   const storage = {
@@ -56,7 +57,11 @@ function makeHost(queue: Queue.Queue<unknown>) {
         return Effect.succeed({ dispose: Effect.void })
       },
       context: () => Effect.succeed([]),
-      get: () => Effect.succeed({ id: "ses_test" }),
+      get: () => Effect.succeed({ id: "ses_test", title }),
+      update: (input: { title?: string }) =>
+        Effect.sync(() => {
+          if (input.title !== undefined) title = input.title
+        }),
       synthetic: (input: { text: string }) =>
         Effect.sync(() => {
           calls.synthetic += 1
@@ -90,7 +95,7 @@ function makeHost(queue: Queue.Queue<unknown>) {
     },
   }
 
-  return { host, store, hooks, emitted, calls, commands, handlers: () => handlers }
+  return { host, store, hooks, emitted, calls, commands, title: () => title, handlers: () => handlers }
 }
 
 const yieldUntil = (check: () => Effect.Effect<boolean>) =>
@@ -120,6 +125,8 @@ describe("Peak Pause lifecycle", () => {
             }),
           )
           expect(fake.emitted.length).toBeGreaterThan(0)
+          expect(fake.title()).toStartWith("⏸ Peak paused")
+          expect(fake.title()).toContain("Test session")
 
           yield* (fake.handlers().toggle({}) as Effect.Effect<unknown, never, never>)
           yield* Fiber.join(fiber)
@@ -128,6 +135,7 @@ describe("Peak Pause lifecycle", () => {
           expect(state?.deferral).toBeUndefined()
           expect(state?.phase).toBeUndefined()
           expect(fake.calls.synthetic).toBe(0)
+          expect(fake.title()).toBe("Test session")
           expect(fake.store.get("settings")).toEqual({ enabled: false })
         }),
       ).pipe(Effect.provide(TestClock.layer())),
