@@ -1,21 +1,24 @@
 # models.dev peak-pricing data
 
-Checked on 2026-11-27.
+Last checked: December 2026. The counts and provider lists here are
+approximate on purpose. Treat them as an order of magnitude, not exact data.
 
 ## Summary
 
-models.dev does publish time-of-day pricing, but not in the catalog that OpenCode reads.
+models.dev publishes time-of-day pricing in its experimental v2 catalog, and
+OpenCode reads that catalog. OpenCode drops the time multipliers from
+`Model.Info.cost`, so a peak-aware plugin must read the catalog itself.
 
 | Surface | Peak data |
 | --- | --- |
-| `https://models.dev/api.json` (v1) | No. Cost has `input`, `output`, `cache_read`, `cache_write`, `tiers`, `context_over_200k`, `input_audio`, `reasoning`. All `tiers` have `type = "context"`. |
+| `https://models.dev/api.json` (v1) | No. Cost has `input`, `output`, `cache_read`, `cache_write`, context `tiers`, `context_over_200k`, `input_audio`, `output_audio`, and `reasoning`. All `tiers` have `type = "context"`. |
 | `https://models.dev/experimental/v2.0/api.json` | Yes. `cost.multipliers[]` with `when.utc_hours`, `when.utc_days`, `when.holiday`, `when.date`, and `factor`. |
-| Source repo `sst/models.dev`, `providers/**/models/**.toml` | Yes. 81 model files contain `utc_hours`. |
-| OpenCode `Model.Info.cost` | No. It keeps only `input`, `output`, `cache`, and an optional context `tier`. |
+| Source repo `sst/models.dev`, `providers/**/models/**.toml` | Yes. Dozens of model files contain `utc_hours`. |
+| OpenCode `Model.Info.cost` | No. It keeps only `input`, `output`, `cache`, and an optional context `tier`. A multiplier survives only when it selects a service tier for a mode; time conditions are dropped. |
 
-The v1 endpoint has no time dimension. A scan of all 9,616 priced model entries found
-zero peak, off-peak, or business-hour fields. The only `peak` matches were unrelated
-text, such as `active-speaker-detection`.
+The v1 endpoint has no time dimension. No priced entry in v1 has a peak,
+off-peak, or business-hour field. The only `peak` matches are unrelated text,
+such as `active-speaker-detection`.
 
 ## Shape
 
@@ -42,7 +45,8 @@ text, such as `active-speaker-detection`.
 Schedule rules:
 
 - `when` supports `utc_hours`, `utc_days`, `holiday`, `date`, `region`, `service_tier`,
-  and other request dimensions, combined with `all`, `any`, and `not`.
+  `batch`, and other request dimensions, combined with `all`, `any`, and `not`.
+  The list is not exhaustive.
 - Times are `"HH:MM"` UTC. Comparisons use string order (see `packages/core/src/schema-v2.ts`
   in `sst/models.dev`).
 - `factor` is a number, or a nested object keyed by price path, for example
@@ -57,11 +61,11 @@ Schedule rules:
 
 From `experimental/v2.0/api.json`:
 
-- 74 model entries, 23 providers, have time-conditioned multipliers.
-- Top providers: `orcarouter` (7), `huawei-maas` (5), `commandcode` (5),
-  `tencent-tokenhub` (5), `ollama-cloud` (4), `deepseek` (4), `alibaba` (4).
-- `opencode-go` has two: `deepseek-v4.1-flash` and `deepseek-v4-pro`, both 2x on
-  weekdays 01:00-04:00 and 06:00-10:00 UTC.
+- About 90 model entries across 25 to 30 providers have time-conditioned
+  multipliers.
+- Frequent providers: `orcarouter`, `tencent-tokenhub`, `commandcode`,
+  `huawei-maas`, `deepseek`, `alibaba`, and `ollama-cloud`.
+- `opencode-go` lists its DeepSeek models with 2x weekday windows.
 - The largest group is one pattern: DeepSeek weekday peak surcharge. `not` plus
   `holiday = "CN"` also appears, which this project cannot evaluate.
 
@@ -74,9 +78,9 @@ The plugin therefore parks at the next request without a cache-aware drain.
 
 ## What this means for the plugin
 
-1. The plugin must fetch the experimental v2 catalog itself. OpenCode keeps
-   `multipliers` only when they select a service tier
-   (`packages/core/src/models-dev.ts:364`).
+1. The plugin must fetch the experimental v2 catalog itself. OpenCode reads the
+   same catalog but drops time multipliers from `Model.Info.cost`
+   (`packages/core/src/models-dev.ts`).
 2. Provider and model IDs match OpenCode's `providerID` and `Model.Info.modelID`
    in the common case, so an exact join is enough. Peak Pause does not join on
    `canonical_id`; that field is recorded in the catalog but unused.

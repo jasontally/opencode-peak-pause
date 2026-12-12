@@ -70,8 +70,8 @@ From a local checkout, add its absolute path to `plugins` and run
 
 ## Limits
 
-- models.dev has time-of-day pricing for 74 provider-model entries across 23
-  providers. Every other model never pauses.
+- models.dev has time-of-day pricing for only about 90 provider-model entries
+  across 25 to 30 providers. Every other model never pauses.
 - A condition Peak Pause cannot evaluate, such as a Chinese statutory holiday,
   is never treated as peak. That fails open: no pause on a day the provider may
   be cheaper.
