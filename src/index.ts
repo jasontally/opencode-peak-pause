@@ -2,7 +2,7 @@ import { define } from "@opencode/plugin/effect/plugin"
 import type { RpcRegistration } from "@opencode/plugin/effect/rpc"
 import { Session } from "@opencode/schema/session"
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, FiberMap, Option, Result, Schema, Semaphore, Stream } from "effect"
-import { CATALOG_URL, fetchRules } from "./catalog.js"
+import { catalogSource, CATALOG_URL, fetchRules } from "./catalog.js"
 import { PLUGIN_ID } from "./id.js"
 import { decide } from "./policy.js"
 import { nextOffPeak, read, Rule } from "./peak.js"
@@ -23,6 +23,7 @@ import {
 type Emitter = RpcRegistration<typeof PeakPauseRpc>
 
 const CATALOG_KEY = "catalog"
+const catalogKey = (source: string) => (source === CATALOG_URL ? CATALOG_KEY : `catalog:${source}`)
 const CATALOG_TTL_MS = 24 * 60 * 60 * 1000
 const RESUME_FALLBACK_MS = 5 * 60 * 1000
 const RETRY_MS = 5 * 60 * 1000
@@ -56,6 +57,8 @@ const parseModel = (label: string): [string, string] => {
 export const Plugin = define({
   id: PLUGIN_ID,
   effect: Effect.fn("PeakPausePlugin")(function* (ctx) {
+    const source = catalogSource(ctx.options)
+    const sourceKey = catalogKey(source)
     let settings: Settings = readSettings(undefined)
     let rules: readonly Rule[] = []
     let fetchedAt = 0
@@ -112,7 +115,7 @@ export const Plugin = define({
     })
 
     const adoptCatalog = Effect.fn("PeakPausePlugin.adoptCatalog")(function* () {
-      const cached = decodeCatalogCache(yield* ctx.storage.get(CATALOG_KEY))
+      const cached = decodeCatalogCache(yield* ctx.storage.get(sourceKey))
       if (Option.isSome(cached) && cached.value.at > fetchedAt) {
         rules = cached.value.rules
         fetchedAt = cached.value.at
@@ -124,7 +127,7 @@ export const Plugin = define({
       if (now - fetchedAt < CATALOG_TTL_MS) return
       if (now - attemptedAt < RETRY_MS) return
       attemptedAt = now
-      const next = yield* fetchRules({ source: CATALOG_URL, userAgent }).pipe(Effect.result)
+      const next = yield* fetchRules({ source, userAgent }).pipe(Effect.result)
       if (Result.isFailure(next)) {
         yield* Effect.logWarning("cannot refresh the models.dev catalog; keeping the previous rules", {
           cause: next.failure,
@@ -138,7 +141,7 @@ export const Plugin = define({
       rules = next.success
       fetchedAt = now
       yield* ctx.storage
-        .set(CATALOG_KEY, { at: fetchedAt, rules })
+        .set(sourceKey, { at: fetchedAt, rules })
         .pipe(Effect.catchCause(warning("failed to cache the models.dev catalog")))
     })
 

@@ -68,6 +68,25 @@ opencode plugin add github:jasontally/opencode-peak-pause#main
 From a local checkout, add its absolute path to `plugins` and run
 `bun install && bun run build:gui`.
 
+### Catalog override
+
+Peak Pause reads `https://models.dev/experimental/v2.0/api.json` by default.
+For a mirror or a test, set the `catalogUrl` option:
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "opencode-peak-pause",
+      "options": { "catalogUrl": "https://example.com/api.json" }
+    }
+  ]
+}
+```
+
+The override uses its own cache entry, so it cannot read rules cached from the
+default catalog.
+
 ## Limits
 
 - models.dev has time-of-day pricing for only about 90 provider-model entries

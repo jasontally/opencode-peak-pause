@@ -5,6 +5,15 @@ import { Multiplier, type Rule } from "./peak.js"
 /** Only chat models matter for a coding session. */
 export const CATALOG_URL = "https://models.dev/experimental/v2.0/api.json?type=chat"
 
+/**
+ * The catalog URL for one plugin instance. `catalogUrl` lets a mirror or a
+ * test serve the same schema without replacing the default.
+ */
+export function catalogSource(options: Readonly<Record<string, unknown>>): string {
+  const value = typeof options.catalogUrl === "string" ? options.catalogUrl.trim() : ""
+  return value.length > 0 ? value : CATALOG_URL
+}
+
 /** The v2 catalog is about 12 MB. This cap leaves room without accepting an unbounded body. */
 export const MAX_CATALOG_BYTES = 32 * 1024 * 1024
 

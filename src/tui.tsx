@@ -1,3 +1,4 @@
+/** @jsxImportSource @opentui/solid */
 import { Plugin } from "@opencode/plugin/tui"
 import { pauseFooter, pauseToast } from "./copy.js"
 import { PLUGIN_ID } from "./id.js"

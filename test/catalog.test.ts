@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { Effect, Exit, Fiber } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
-import { extractRules, fetchRules, hasTimeCondition } from "../src/catalog.js"
+import { CATALOG_URL, catalogSource, extractRules, fetchRules, hasTimeCondition } from "../src/catalog.js"
 
 const body = {
   "opencode-go": {
@@ -110,5 +110,17 @@ describe("fetchRules", () => {
       ),
     )
     await expect(failed).rejects.toThrow("503")
+  })
+})
+
+describe("catalogSource", () => {
+  test("uses the default unless a catalogUrl option is set", () => {
+    expect(catalogSource({})).toBe(CATALOG_URL)
+    expect(catalogSource({ catalogUrl: "" })).toBe(CATALOG_URL)
+    expect(catalogSource({ catalogUrl: 1 })).toBe(CATALOG_URL)
+    expect(catalogSource({ catalogUrl: "   " })).toBe(CATALOG_URL)
+    expect(catalogSource({ catalogUrl: "http://127.0.0.1:8080/catalog.json" })).toBe(
+      "http://127.0.0.1:8080/catalog.json",
+    )
   })
 })

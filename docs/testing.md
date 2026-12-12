@@ -7,8 +7,10 @@ same helpers from `src/copy.ts` and `src/title.ts`.
 | Surface | Test | Asserts |
 | --- | --- | --- |
 | Server | `test/surfaces.test.ts`, `test/plugin.test.ts` | title, RPC snapshot, deferral, resume restore |
-| TUI | `test/ui/tui-status.test.tsx` | footer fits 42 columns and shows `/peak` |
-| GUI | manual/Playwright on the app | toast, composer pill, Resume action |
+| TUI wiring | `test/ui/toast.test.ts` | one toast per new pause, command session ID, success and failure toasts, unload |
+| TUI render | `test/ui/tui-status.test.tsx` | footer fits 42 columns and shows `/peak` |
+| GUI wiring | `test/gui/toast.test.ts` | toast text and Resume action, composer pill, command, unload |
+| Real TUI | external `opencode-drive` harness | toast and footer appear in a launched OpenCode TUI |
 | Mobile | `test/mobile/title.mobile.ts` | title marker and original title at 390 px |
 | Failure | plugin tests | setup failure, deletion, interruption, unload restore |
 
@@ -21,4 +23,9 @@ bun run test:mobile   # first: bunx playwright install chromium
 
 The mobile file is a narrow-width title layout harness. A full app test belongs
 in the OpenCode app e2e suite, which can load a fixture session and inspect the
-real header. The contract fixture keeps the four surfaces from drifting.
+real header. The contract fixture keeps the surfaces from drifting.
+
+The Drive harness loads the plugin from a local checkout, points `catalogUrl` at
+a local catalog, and waits for the pause toast and footer. It needs
+`opencode-drive` and `effect@4.0.1` in its own tool package; do not add Drive to
+the plugin dependencies.

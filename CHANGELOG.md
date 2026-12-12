@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2
+
+- Add a `catalogUrl` plugin option for a mirror or a test catalog. It uses its
+  own cache entry.
+- Add TUI and GUI toast wiring tests and an `opencode-drive` end-to-end check.
+
 ## 0.2.1
 
 - Publish the release to npm. No behaviour change since 0.2.0.
