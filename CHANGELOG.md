@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Publish the release to npm. No behaviour change since 0.2.0.
+
 ## 0.2.0
 
 - Remove cache-aware drain and the fixed five-minute cache window. Peak Pause
