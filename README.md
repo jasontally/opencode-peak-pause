@@ -1,5 +1,9 @@
 # Peak Pause
 
+[![npm version](https://img.shields.io/npm/v/opencode-peak-pause?label=npm)](https://www.npmjs.com/package/opencode-peak-pause)
+[![npm downloads](https://img.shields.io/npm/dm/opencode-peak-pause?label=downloads%2Fmonth)](https://www.npmjs.com/package/opencode-peak-pause)
+[![license](https://img.shields.io/npm/l/opencode-peak-pause)](https://github.com/jasontally/opencode-peak-pause/blob/main/LICENSE)
+
 An OpenCode V2 plugin that parks model requests while a provider charges
 peak-hour prices, then continues automatically at off-peak prices.
 
