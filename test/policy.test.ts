@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { nextOffPeak, read, type Rule } from "../src/peak.js"
+import { nextOffPeak, type Rule } from "../src/peak.js"
 import { decide } from "../src/policy.js"
 import { readSession, readSettings, stateJson } from "../src/store.js"
 
@@ -24,7 +24,6 @@ const at = (iso: string) => new Date(iso).getTime()
 const base = {
   enabled: true,
   overrideUntil: undefined,
-  phase: undefined,
   rule: deepseek,
 }
 
@@ -42,101 +41,35 @@ describe("nextOffPeak", () => {
 })
 
 describe("decide", () => {
-  test("allows when disabled, overridden, or off peak", () => {
-    expect(decide({ ...base, enabled: false, cache: undefined, now: at("2026-11-27T02:00:00Z") })).toEqual({
-      action: "allow",
-      reset: true,
-    })
+  test("allows when disabled, overridden, off peak, or without a rule", () => {
+    expect(decide({ ...base, enabled: false, now: at("2026-11-27T02:00:00Z") })).toEqual({ action: "allow" })
     expect(
       decide({
         ...base,
         overrideUntil: at("2026-11-27T03:00:00Z"),
-        cache: undefined,
         now: at("2026-11-27T02:00:00Z"),
       }),
-    ).toEqual({ action: "allow", reset: true })
-    expect(decide({ ...base, cache: undefined, now: at("2026-11-27T05:00:00Z") })).toEqual({
-      action: "allow",
-      reset: true,
-    })
-    expect(decide({ ...base, rule: undefined, cache: undefined, now: at("2026-11-27T02:00:00Z") })).toEqual({
-      action: "allow",
-      reset: true,
-    })
+    ).toEqual({ action: "allow" })
+    expect(decide({ ...base, now: at("2026-11-27T05:00:00Z") })).toEqual({ action: "allow" })
+    expect(decide({ ...base, rule: undefined, now: at("2026-11-27T02:00:00Z") })).toEqual({ action: "allow" })
   })
 
-  test("holds a fresh prompt with no cache", () => {
-    const result = decide({ ...base, cache: undefined, now: at("2026-11-27T02:00:00Z") })
-    expect(result).toMatchObject({ action: "hold", cacheSurvives: false })
-  })
-
-  test("holds when the cache outlives the wait", () => {
-    const result = decide({
-      ...base,
-      cache: { lastUseAt: at("2026-11-27T03:56:00Z") },
-      now: at("2026-11-27T03:58:00Z"),
-    })
-    expect(result).toMatchObject({ action: "hold", cacheSurvives: true })
-  })
-
-  test("drains the turn when the cache dies before off-peak", () => {
-    const result = decide({
-      ...base,
-      cache: { lastUseAt: at("2026-11-27T01:28:00Z") },
-      now: at("2026-11-27T01:30:00Z"),
-    })
-    expect(result).toEqual({ action: "drain" })
-  })
-
-  test("holds when the cache is already gone", () => {
-    const result = decide({
-      ...base,
-      cache: { lastUseAt: at("2026-11-27T02:50:00Z") },
-      now: at("2026-11-27T03:00:00Z"),
-    })
-    expect(result).toMatchObject({ action: "hold", cacheSurvives: false })
-  })
-
-  test("applies the five-minute window at its edges", () => {
-    const now = at("2026-11-27T03:58:00Z")
-    expect(decide({ ...base, cache: { lastUseAt: now - 299_000 }, now })).toEqual({ action: "drain" })
-    expect(decide({ ...base, cache: { lastUseAt: now - 300_000 }, now })).toMatchObject({
+  test("parks at the next request during a surcharge", () => {
+    expect(decide({ ...base, now: at("2026-11-27T02:00:00Z") })).toEqual({
       action: "hold",
-      cacheSurvives: false,
+      until: at("2026-11-27T04:00:00Z"),
     })
-    expect(decide({ ...base, cache: { lastUseAt: now - 301_000 }, now })).toMatchObject({
+  })
+
+  test("parks the evening window until 10:00", () => {
+    expect(decide({ ...base, now: at("2026-11-27T07:00:00Z") })).toEqual({
       action: "hold",
-      cacheSurvives: false,
+      until: at("2026-11-27T10:00:00Z"),
     })
   })
 
-  test("the remaining cache may equal the wait", () => {
-    const now = at("2026-11-27T03:58:00Z")
-    const result = decide({ ...base, cache: { lastUseAt: now - 180_000 }, now })
-    expect(result).toMatchObject({ action: "hold", cacheSurvives: true })
-  })
-
-  test("phase armed holds with a dead cache", () => {
-    const result = decide({
-      ...base,
-      phase: "armed",
-      cache: { lastUseAt: at("2026-11-27T02:00:00Z") },
-      now: at("2026-11-27T03:00:00Z"),
-    })
-    expect(result).toMatchObject({ action: "hold", cacheSurvives: false })
-  })
-
-  test("phase drain lets the turn finish; phase armed holds the next prompt", () => {
-    expect(
-      decide({ ...base, phase: "drain", cache: undefined, now: at("2026-11-27T02:00:00Z") }),
-    ).toEqual({ action: "allow", reset: false })
-    expect(
-      decide({ ...base, phase: "armed", cache: undefined, now: at("2026-11-27T02:00:00Z") }),
-    ).toMatchObject({ action: "hold" })
-  })
-
-  test("does not pause a model with no surcharge now", () => {
-    expect(read(deepseek, new Date("2026-11-28T02:00:00Z")).peak).toBe(false)
+  test("does not park on a weekend", () => {
+    expect(decide({ ...base, now: at("2026-11-28T02:00:00Z") })).toEqual({ action: "allow" })
   })
 })
 
@@ -144,9 +77,9 @@ describe("storage schemas", () => {
   test("defaults a corrupt or missing session state", () => {
     expect(readSession(undefined)).toEqual({})
     expect(readSession({ phase: "broken" })).toEqual({})
-    expect(readSession({ phase: "armed", model: "p/m" })).toEqual({
-      phase: "armed",
+    expect(readSession({ model: "p/m", deferral: { providerID: "p", modelID: "m", createdAt: 1 } })).toEqual({
       model: "p/m",
+      deferral: { providerID: "p", modelID: "m", createdAt: 1 },
     })
   })
 
@@ -156,6 +89,6 @@ describe("storage schemas", () => {
   })
 
   test("serializes only present fields", () => {
-    expect(stateJson({ phase: undefined, model: undefined })).toEqual({})
+    expect(stateJson({ model: undefined, deferral: undefined })).toEqual({})
   })
 })

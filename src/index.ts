@@ -4,7 +4,7 @@ import { Session } from "@opencode/schema/session"
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, FiberMap, Option, Result, Schema, Semaphore, Stream } from "effect"
 import { CATALOG_URL, fetchRules } from "./catalog.js"
 import { PLUGIN_ID } from "./id.js"
-import { decide, type CacheState } from "./policy.js"
+import { decide } from "./policy.js"
 import { nextOffPeak, read, Rule } from "./peak.js"
 import { PeakPauseRpc, type PauseView, type Snapshot } from "./rpc.js"
 import { pauseTitle, stripPauseTitle } from "./title.js"
@@ -33,11 +33,6 @@ const SESSION_RETRY_MS = 30_000
 const CatalogCache = Schema.Struct({ at: Schema.Number, rules: Schema.Array(Rule) })
 const decodeCatalogCache = Schema.decodeUnknownOption(CatalogCache)
 
-interface LiveModel {
-  readonly providerID: string
-  readonly modelID: string
-}
-
 const CONTINUATION =
   "Peak pricing has ended. Continue the task in this session from the current project state. Do not repeat work that is already complete."
 
@@ -52,8 +47,6 @@ function isMissingSession(error: unknown): boolean {
   const message = (error as { message?: unknown }).message
   return typeof message === "string" && /session not found|no such session/i.test(message)
 }
-
-const modelLabel = (value: LiveModel) => `${value.providerID}/${value.modelID}`
 
 const parseModel = (label: string): [string, string] => {
   const index = label.indexOf("/")
@@ -71,9 +64,6 @@ export const Plugin = define({
     let lastSnapshot = ""
     const waiters = new Map<string, Deferred.Deferred<void>>()
     const pauses = new Map<string, PauseView>()
-    const cache = new Map<string, CacheState>()
-    const seeded = new Set<string>()
-    const models = new Map<string, LiveModel>()
     const fibers = yield* FiberMap.make<string>()
     const titleLock = yield* Semaphore.make(1)
 
@@ -134,41 +124,22 @@ export const Plugin = define({
       if (now - fetchedAt < CATALOG_TTL_MS) return
       if (now - attemptedAt < RETRY_MS) return
       attemptedAt = now
-      const next = yield* fetchRules({ source: CATALOG_URL, userAgent }).pipe(Effect.option)
-      if (Option.isNone(next)) {
-        yield* Effect.logWarning("cannot refresh the models.dev catalog; keeping the previous rules")
+      const next = yield* fetchRules({ source: CATALOG_URL, userAgent }).pipe(Effect.result)
+      if (Result.isFailure(next)) {
+        yield* Effect.logWarning("cannot refresh the models.dev catalog; keeping the previous rules", {
+          cause: next.failure,
+        })
         return
       }
-      if (next.value.length === 0) {
+      if (next.success.length === 0) {
         yield* Effect.logWarning("models.dev returned no peak rules; keeping the previous rules")
         return
       }
-      rules = next.value
+      rules = next.success
       fetchedAt = now
       yield* ctx.storage
         .set(CATALOG_KEY, { at: fetchedAt, rules })
         .pipe(Effect.catchCause(warning("failed to cache the models.dev catalog")))
-    })
-
-    const seedCache = Effect.fn("PeakPausePlugin.seedCache")(function* (sessionID: string) {
-      if (cache.has(sessionID)) return cache.get(sessionID)
-      if (seeded.has(sessionID)) return undefined
-      const messages = yield* ctx.session.context({ sessionID: Session.ID.make(sessionID) }).pipe(Effect.option)
-      if (Option.isNone(messages)) {
-        seeded.add(sessionID)
-        return undefined
-      }
-      for (let index = messages.value.length - 1; index >= 0; index--) {
-        const message = messages.value[index]!
-        if (message.type !== "assistant" || !message.tokens) continue
-        if (message.tokens.cache.read + message.tokens.cache.write <= 0) continue
-        const entry = { lastUseAt: Number(message.time.completed ?? message.time.created) }
-        cache.set(sessionID, entry)
-        seeded.add(sessionID)
-        return entry
-      }
-      seeded.add(sessionID)
-      return undefined
     })
 
     const applyPauseTitle = Effect.fn("PeakPausePlugin.applyPauseTitle")(function* (
@@ -236,7 +207,7 @@ export const Plugin = define({
     ) {
       if (waiters.get(sessionID) !== waiter) return
       const state = yield* readState(sessionID)
-      yield* writeState(sessionID, { ...state, deferral: undefined, phase: undefined })
+      yield* writeState(sessionID, { ...state, deferral: undefined })
       waiters.delete(sessionID)
       yield* setPaused(sessionID, undefined)
       yield* emit()
@@ -245,7 +216,7 @@ export const Plugin = define({
 
     const hold = Effect.fn("PeakPausePlugin.hold")(function* (
       event: { readonly sessionID: string; readonly model: { readonly providerID: string; readonly id: string } },
-      action: { readonly until: number; readonly cacheSurvives: boolean; readonly cache: CacheState | undefined },
+      action: { readonly until: number },
     ) {
       const waiting = waiters.get(event.sessionID)
       if (waiting) return yield* Deferred.await(waiting)
@@ -257,25 +228,16 @@ export const Plugin = define({
         providerID: event.model.providerID,
         modelID: event.model.id,
         createdAt: now,
-        lastCacheUseAt: action.cache?.lastUseAt ?? now,
-        cacheSurvives: action.cacheSurvives,
       }
-      yield* writeState(event.sessionID, { ...state, deferral, phase: undefined, model: label })
+      yield* writeState(event.sessionID, { ...state, deferral, model: label })
       const waiter = yield* Deferred.make<void>()
       waiters.set(event.sessionID, waiter)
-      yield* setPaused(event.sessionID, {
-        sessionID: event.sessionID,
-        model: label,
-        until: action.until,
-        cacheSurvives: action.cacheSurvives,
-        phase: "held",
-      })
+      yield* setPaused(event.sessionID, { sessionID: event.sessionID, model: label, until: action.until })
       yield* emit()
       yield* Effect.logInfo("Peak Pause parked a request", {
         sessionID: event.sessionID,
         model: label,
         until: action.until,
-        cacheSurvives: action.cacheSurvives,
       })
 
       const loop = Effect.gen(function* () {
@@ -327,106 +289,23 @@ export const Plugin = define({
     }) {
       if (!settings.enabled) return
       if (event.kind !== "primary") return
-      const live = { providerID: event.model.providerID, modelID: event.model.id }
-      models.set(event.sessionID, live)
       const state = yield* readState(event.sessionID)
       const rule = findRule(event.model.providerID, event.model.id)
-      const now = yield* Clock.currentTimeMillis
-      const entry = yield* seedCache(event.sessionID)
       const decision = decide({
         enabled: settings.enabled,
         overrideUntil: state.overrideUntil,
-        phase: state.phase,
         rule,
-        cache: entry,
-        now,
+        now: yield* Clock.currentTimeMillis,
       })
       if (decision.action === "allow") {
-        if (decision.reset && (state.phase !== undefined || state.deferral !== undefined)) {
-          yield* writeState(event.sessionID, { ...state, phase: undefined, deferral: undefined })
+        if (state.deferral !== undefined) {
+          yield* writeState(event.sessionID, { ...state, deferral: undefined })
           yield* setPaused(event.sessionID, undefined)
           yield* emit()
         }
         return
       }
-      if (decision.action === "drain") {
-        if (state.phase !== "drain" && rule) {
-          const until = nextOffPeak(rule, new Date(now))
-          yield* writeState(event.sessionID, {
-            ...state,
-            phase: "drain",
-            deferral: undefined,
-            model: modelLabel(live),
-          })
-          if (until) {
-            yield* setPaused(event.sessionID, {
-              sessionID: event.sessionID,
-              model: modelLabel(live),
-              until: until.getTime(),
-              cacheSurvives: false,
-              phase: "armed",
-            })
-          }
-          yield* emit()
-          yield* Effect.logInfo("Peak Pause will finish this turn before pausing", { sessionID: event.sessionID })
-        }
-        return
-      }
       return yield* hold(event, decision)
-    })
-
-    const idle = Effect.fn("PeakPausePlugin.idle")(function* (sessionID: string) {
-      const state = yield* readState(sessionID)
-      if (state.phase !== "drain") return
-      if (!settings.enabled) {
-        yield* writeState(sessionID, { ...state, phase: undefined, deferral: undefined })
-        yield* setPaused(sessionID, undefined)
-        yield* emit()
-        return
-      }
-      const [providerID, modelID] = state.model ? parseModel(state.model) : ["", ""]
-      const rule = findRule(providerID, modelID)
-      const now = yield* Clock.currentTimeMillis
-      if (!rule || !read(rule, new Date(now)).peak) {
-        yield* writeState(sessionID, { ...state, phase: undefined })
-        yield* setPaused(sessionID, undefined)
-        yield* emit()
-        return
-      }
-      const until = nextOffPeak(rule, new Date(now))
-      yield* writeState(sessionID, { ...state, phase: "armed" })
-      if (until) {
-        yield* setPaused(sessionID, {
-          sessionID,
-          model: state.model ?? "",
-          until: until.getTime(),
-          cacheSurvives: false,
-          phase: "armed",
-        })
-      }
-      yield* emit()
-    })
-
-    const expireArmed = Effect.fn("PeakPausePlugin.expireArmed")(function* () {
-      const now = yield* Clock.currentTimeMillis
-      let changed = false
-      for (const [sessionID, pause] of [...pauses]) {
-        if (pause.phase !== "armed") continue
-        const [providerID, modelID] = parseModel(pause.model)
-        const rule = findRule(providerID, modelID)
-        if (!rule && rules.length === 0) continue
-        const state = yield* readState(sessionID)
-        if (state.phase !== "armed" && state.phase !== "drain") continue
-        if (rule && read(rule, new Date(now)).peak) {
-          // A drain restored after a restart has no live turn to finish.
-          if (state.phase === "drain") yield* writeState(sessionID, { ...state, phase: "armed" })
-          continue
-        }
-        yield* writeState(sessionID, { ...state, phase: undefined })
-        yield* setPaused(sessionID, undefined)
-        changed = true
-      }
-      if (changed) yield* emit()
     })
 
     const recover = Effect.fn("PeakPausePlugin.recover")(function* (sessionID: string, deferral: Deferral) {
@@ -463,14 +342,12 @@ export const Plugin = define({
           Deferred.await(waiter).pipe(Effect.as("resume" as const)),
         )
         if (outcome === "resume") break
-        if (!read(rule, new Date(yield* Clock.currentTimeMillis)).peak) break
+        if (!nextOffPeak(rule, new Date(yield* Clock.currentTimeMillis))) break
       }
 
       let attempt = 0
       while (true) {
-        const session = yield* Effect.result(
-          ctx.session.get({ sessionID: Session.ID.make(sessionID) }),
-        )
+        const session = yield* Effect.result(ctx.session.get({ sessionID: Session.ID.make(sessionID) }))
         if (Result.isSuccess(session)) {
           yield* ctx.session
             .synthetic({ sessionID: Session.ID.make(sessionID), text: CONTINUATION, metadata: { source: "peak-pause" } })
@@ -495,14 +372,13 @@ export const Plugin = define({
     const toggle = Effect.fn("PeakPausePlugin.toggle")(function* (sessionID: string | undefined) {
       if (sessionID) {
         const state = yield* readState(sessionID)
-        if (state.deferral !== undefined || state.phase !== undefined) {
+        if (state.deferral !== undefined) {
           const now = yield* Clock.currentTimeMillis
           const [providerID, modelID] = state.model ? parseModel(state.model) : ["", ""]
           const rule = findRule(providerID, modelID)
           const until = rule ? nextOffPeak(rule, new Date(now))?.getTime() : undefined
           yield* writeState(sessionID, {
             ...state,
-            phase: undefined,
             deferral: undefined,
             overrideUntil: until ?? now + RESUME_FALLBACK_MS,
           })
@@ -514,12 +390,6 @@ export const Plugin = define({
       }
       if (settings.enabled) {
         yield* writeSettings({ enabled: false })
-        for (const [id, pause] of [...pauses]) {
-          if (pause.phase !== "armed") continue
-          const state = yield* readState(id)
-          yield* writeState(id, { ...state, phase: undefined, deferral: undefined })
-          yield* setPaused(id, undefined)
-        }
         yield* releaseAll
         yield* emit()
         return { ...snapshot(yield* Clock.currentTimeMillis), message: "Peak Pause disabled." }
@@ -565,11 +435,10 @@ export const Plugin = define({
       .pipe(Effect.orDie)
 
     yield* ctx.session.hook("model.request", (event) => guard(event))
-    yield* ctx.session.hook("experimental.idle", (event) => idle(event.sessionID))
 
     yield* ctx.event
       .subscribe({
-        types: ["session.step.ended", "session.deleted", "session.execution.interrupted"],
+        types: ["session.deleted", "session.execution.interrupted"],
       })
       .pipe(
         Stream.runForEach((event) =>
@@ -579,88 +448,58 @@ export const Plugin = define({
               yield* release(event.data.sessionID)
               waiters.delete(event.data.sessionID)
               pauses.delete(event.data.sessionID)
-              cache.delete(event.data.sessionID)
-              seeded.delete(event.data.sessionID)
-              models.delete(event.data.sessionID)
               yield* ctx.storage.remove(sessionKey(event.data.sessionID))
               yield* emit()
               return
             }
-            if (event.type === "session.execution.interrupted") {
-              // Shutdown keeps the deferral for recovery but must not leave a
-              // sleeping fiber that could delete it later.
-              if (event.data.reason === "shutdown") {
-                yield* stopFiber(event.data.sessionID)
-                waiters.delete(event.data.sessionID)
-                return
-              }
+            // Shutdown keeps the deferral for recovery but must not leave a
+            // sleeping fiber that could delete it later.
+            if (event.data.reason === "shutdown") {
               yield* stopFiber(event.data.sessionID)
-              yield* release(event.data.sessionID)
               waiters.delete(event.data.sessionID)
-              yield* setPaused(event.data.sessionID, undefined)
-              const state = yield* readState(event.data.sessionID)
-              yield* writeState(event.data.sessionID, { ...state, phase: undefined, deferral: undefined })
-              yield* emit()
               return
             }
-            if (event.data.tokens.cache.read + event.data.tokens.cache.write <= 0) return
-            const model = models.get(event.data.sessionID)
-            if (!model) return
-            cache.set(event.data.sessionID, { lastUseAt: event.created })
+            yield* stopFiber(event.data.sessionID)
+            yield* release(event.data.sessionID)
+            waiters.delete(event.data.sessionID)
+            yield* setPaused(event.data.sessionID, undefined)
+            const state = yield* readState(event.data.sessionID)
+            yield* writeState(event.data.sessionID, { ...state, deferral: undefined })
+            yield* emit()
           }).pipe(Effect.catchCause(warning("Peak Pause event handling failed"))),
         ),
         Effect.forkScoped({ startImmediately: true }),
       )
 
-    yield* refresh().pipe(
-      Effect.catchCause(warning("Peak Pause initial catalog refresh failed")),
-      Effect.forkScoped({ startImmediately: true }),
-    )
-
     yield* Effect.gen(function* () {
+      yield* refresh()
       let after: string | undefined
       do {
         const page = yield* ctx.storage.scan({ prefix: SESSION_PREFIX, after, limit: 100 })
         for (const entry of page.entries) {
           const sessionID = entry.key.slice(SESSION_PREFIX.length)
           const state = readSession(entry.value)
-          if (!state.deferral && !state.phase) continue
+          if (!state.deferral) continue
           const session = yield* Effect.result(ctx.session.get({ sessionID: Session.ID.make(sessionID) }))
           if (Result.isFailure(session)) {
             if (isMissingSession(session.failure)) yield* ctx.storage.remove(entry.key)
             else yield* Effect.logWarning("cannot inspect a stored Peak Pause session", { sessionID })
             continue
           }
-          const label = state.model ?? ""
-          if (state.deferral) {
-            const rule = findRule(state.deferral.providerID, state.deferral.modelID)
-            const until = rule ? nextOffPeak(rule, new Date()) : undefined
-            yield* setPaused(sessionID, {
-              sessionID,
-              model: label || `${state.deferral.providerID}/${state.deferral.modelID}`,
-              until: until?.getTime() ?? 0,
-              cacheSurvives: state.deferral.cacheSurvives,
-              phase: "held",
-            })
-            yield* FiberMap.run(fibers, sessionID, recover(sessionID, state.deferral), {
-              onlyIfMissing: true,
-            })
-          } else if (state.phase) {
-            const [providerID, modelID] = state.model ? parseModel(state.model) : ["", ""]
-            const rule = findRule(providerID, modelID)
-            const until = rule ? nextOffPeak(rule, new Date()) : undefined
-            yield* setPaused(sessionID, {
-              sessionID,
-              model: label,
-              until: until?.getTime() ?? 0,
-              cacheSurvives: false,
-              phase: "armed",
-            })
-          }
+          const label = state.model ?? `${state.deferral.providerID}/${state.deferral.modelID}`
+          const rule = findRule(state.deferral.providerID, state.deferral.modelID)
+          const until = rule ? nextOffPeak(rule, new Date()) : undefined
+          yield* setPaused(sessionID, {
+            sessionID,
+            model: label,
+            until: until?.getTime() ?? 0,
+          })
+          yield* FiberMap.run(fibers, sessionID, recover(sessionID, state.deferral), {
+            onlyIfMissing: true,
+          })
         }
         after = page.next
       } while (after !== undefined)
-      yield* expireArmed()
       yield* emit()
     }).pipe(
       Effect.catchCause(warning("Peak Pause recovery scan failed")),
@@ -671,7 +510,6 @@ export const Plugin = define({
       while (true) {
         yield* Effect.sleep(Duration.millis(POLL_MS))
         yield* refresh()
-        yield* expireArmed()
         yield* emit()
       }
     }).pipe(

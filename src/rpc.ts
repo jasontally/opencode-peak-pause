@@ -8,8 +8,6 @@ export const PauseViewSchema = Schema.Struct({
   sessionID: Schema.String,
   model: Schema.String,
   until: Schema.Number,
-  cacheSurvives: Schema.Boolean,
-  phase: Schema.Literals(["held", "armed"]),
 })
 export type PauseView = Schema.Schema.Type<typeof PauseViewSchema>
 
@@ -40,10 +38,8 @@ const PauseJson = {
     sessionID: { type: "string" },
     model: { type: "string" },
     until: { type: "number" },
-    cacheSurvives: { type: "boolean" },
-    phase: { type: "string", enum: ["held", "armed"] },
   },
-  required: ["sessionID", "model", "until", "cacheSurvives", "phase"],
+  required: ["sessionID", "model", "until"],
   additionalProperties: false,
 } as const
 

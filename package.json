@@ -1,8 +1,8 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "name": "opencode-peak-pause",
-  "version": "0.1.0",
-  "description": "Pause OpenCode model requests during provider peak-pricing windows",
+  "version": "0.2.0",
+  "description": "Park OpenCode model requests during provider peak-pricing windows",
   "type": "module",
   "license": "MIT",
   "exports": {
@@ -14,17 +14,21 @@
   "files": [
     "src",
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tui.json && tsc --noEmit -p tsconfig.gui.json",
-    "build:gui": "vite build"
+    "build:gui": "vite build",
+    "prepack": "vite build",
+    "test:mobile": "playwright test --config=playwright.mobile.config.ts"
   },
   "dependencies": {
-    "@opencode/plugin": "2.4.2",
+    "@opencode/plugin": "2.5.1",
     "effect": "4.1.0",
-    "@opencode/schema": "2.4.2"
+    "@opencode/schema": "2.5.1"
   },
   "devDependencies": {
     "@opentui/core": "0.9.9",
@@ -33,11 +37,36 @@
     "solid-js": "1.9.20",
     "typescript": "7.1.0-beta",
     "vite": "7.3.8",
-    "vite-plugin-solid": "2.11.17"
+    "vite-plugin-solid": "2.11.17",
+    "@playwright/test": "1.66.0"
   },
   "peerDependencies": {
     "@opentui/core": ">=0.6.6",
     "@opentui/solid": ">=0.6.6",
     "solid-js": ">=1.9.0"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jasontally/opencode-peak-pause.git"
+  },
+  "homepage": "https://github.com/jasontally/opencode-peak-pause#readme",
+  "bugs": {
+    "url": "https://github.com/jasontally/opencode-peak-pause/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "peak-pricing",
+    "off-peak",
+    "cost",
+    "deepseek",
+    "session-title"
+  ],
+  "engines": {
+    "opencode": ">=2.4.0 <3"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "types": "./src/index.ts"
 }

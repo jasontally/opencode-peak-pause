@@ -1,0 +1,9 @@
+# Changelog
+
+## 0.2.0
+
+- Remove cache-aware drain and the fixed five-minute cache window. Peak Pause
+  now parks at the next model request during a surcharge.
+- Shorten the session-title marker to `⏸ 4h · <title>`.
+- Add a portable server `/peak` command for the mobile client.
+- Add npm packaging metadata and update to OpenCode plugin/schema 2.5.1.

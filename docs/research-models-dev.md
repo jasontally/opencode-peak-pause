@@ -65,71 +65,12 @@ From `experimental/v2.0/api.json`:
 - The largest group is one pattern: DeepSeek weekday peak surcharge. `not` plus
   `holiday = "CN"` also appears, which this project cannot evaluate.
 
-## Cache lifetimes
+## Cache lifetime
 
-`cost.text.input.cache.write` is a price, or a map keyed by cache lifetime.
-555 models list lifetime keys:
-
-| Keys | Models | Example |
-| --- | --- | --- |
-| `5m`, `1h` | 469 | `anthropic/claude-sonnet-5` |
-| `30m` | 51 | `amazon-bedrock/us.openai.gpt-6-sol` |
-| `12h`, `30m` | 32 | `openai/gpt-daybreak-blue-latest` |
-| `5m` | 3 | `concentrate/kimi-k3-1-pro` |
-
-These are alternatives, not the lifetime a request used. OpenCode may send one
-from `settings.cache.ttl`. Peak Pause does not read these keys.
-
-The coverage and the peak windows do not overlap much: every one of the 74
-time-priced entries that lists a cache price lists only `cache.read` and no
-write lifetimes. DeepSeek and `opencode-go` are in that group; their
-`capabilities.cache.implicit` is true but carries no lifetime. Peak Pause now
-uses a fixed five-minute cache window. It does not read model or provider TTL
-settings and does not join other catalogs for a lifetime.
-
-## Cross-version cache-lifetime check
-
-I checked whether the older catalog or a canonical-model join could supply the
-missing lifetime.
-
-- The v1 `api.json` has `cache_write` as a **price** and no lifetime keys. It
-  adds nothing.
-- In v2, none of the 56 time-priced models has a direct `cache.write` lifetime.
-- Joining on `canonical_id` finds a lifetime for 45 of the 56 time-priced models
-  and 403 of the 964 peak-or-tier models.
-- Every one of those 45 time-priced matches comes from a single third-party
-  reseller, `doubleword` (`5m`, `1h`). **Zero** come from the model's own
-  canonical provider. The reseller price is for its explicit cache, not the
-  provider's default cache.
-- The source TOML for DeepSeek says: `Context caching (automatic disk cache, no
-  write price, no TTL)`. DeepSeek's public guide says cache is cleared
-  "usually within a few hours to a few days" when no longer used. There is no
-  fixed value.
-- Anthropic-style explicit caches do have reliable `5m`/`1h` keys, and those
-  joins are safe. They are not the peak-priced set.
-
-Conclusion: do not use a reseller's explicit TTL for an implicit provider
-cache. The plugin uses the fixed 5-minute value; it is conservative. Measuring
-the implicit lifetime would require repeated cache-hit probes over hours or
-days, not a catalog join. The price side of the same map is dropped
-by `packages/core/src/models-dev.ts:351` (`opencode has one cache write price:
-the first TTL listed`).
-
-Reproduce the counts:
-
-```sh
-curl -sSL https://models.dev/experimental/v2.0/api.json -o /tmp/models.json
-python3 - <<'PY'
-import json
-d = json.load(open("/tmp/models.json"))
-n = 0
-for p in d.values():
-    for m in p.get("models", {}).values():
-        w = (((m.get("cost") or {}).get("text") or {}).get("input") or {}).get("cache", {}).get("write")
-        if isinstance(w, dict): n += 1
-print(n)
-PY
-```
+Peak Pause does not use a cache lifetime. models.dev has no reliable lifetime for
+the peak-priced models: DeepSeek documents an automatic cache with no fixed TTL,
+and a cross-provider join only finds an unrelated reseller's explicit cache.
+The plugin therefore parks at the next request without a cache-aware drain.
 
 ## What this means for the plugin
 
@@ -143,5 +84,6 @@ PY
    condition as not peak, so the plugin never pauses on a holiday rule it cannot
    compute. The cost of that choice is a possible miss on a CN holiday.
 4. Discount-only entries (factor below 1, base price is the peak price) are not
-   treated as peak. Blocking those outside the discount window would disable the
-   model for most of the day. The plugin targets surcharge windows only.
+   treated as peak. The plugin targets surcharge windows only.
+5. There is no cache check and no drain. A request already in flight finishes;
+   the next request parks during the surcharge.

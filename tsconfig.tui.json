@@ -7,7 +7,8 @@
     ]
   },
   "include": [
-    "src/tui.tsx"
+    "src/tui.tsx",
+    "test/ui"
   ],
   "exclude": []
 }

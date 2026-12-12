@@ -1,7 +1,7 @@
 /** Compact pause marker. Kept short because mobile title space is limited. */
-export const TITLE_PREFIX = "⏸ Peak paused "
+export const TITLE_PREFIX = "⏸ "
 
-const MARKER = /^⏸ Peak paused \d{1,2}[hms](?: · )?/u
+const MARKER = /^⏸ \d{1,2}[hms](?: · )?/u
 
 /** Up to two digits of the largest unit, then h, m, or s. */
 export function formatRemaining(ms: number): string {

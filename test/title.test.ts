@@ -20,18 +20,18 @@ describe("formatRemaining", () => {
 
 describe("pause title", () => {
   test("prefixes the original title", () => {
-    expect(pauseTitle("Fix the parser", 4 * 3_600_000)).toBe("⏸ Peak paused 4h · Fix the parser")
-    expect(pauseTitle("", 4 * 3_600_000)).toBe("⏸ Peak paused 4h")
+    expect(pauseTitle("Fix the parser", 4 * 3_600_000)).toBe("⏸ 4h · Fix the parser")
+    expect(pauseTitle("", 4 * 3_600_000)).toBe("⏸ 4h")
   })
 
   test("replaces an existing marker instead of stacking it", () => {
     const once = pauseTitle("Fix the parser", 4 * 3_600_000)
-    expect(pauseTitle(once, 90_000)).toBe("⏸ Peak paused 2m · Fix the parser")
+    expect(pauseTitle(once, 90_000)).toBe("⏸ 2m · Fix the parser")
   })
 
   test("strips the marker", () => {
-    expect(stripPauseTitle("⏸ Peak paused 4h · Fix the parser")).toBe("Fix the parser")
-    expect(stripPauseTitle("⏸ Peak paused 4h")).toBe("")
+    expect(stripPauseTitle("⏸ 4h · Fix the parser")).toBe("Fix the parser")
+    expect(stripPauseTitle("⏸ 4h")).toBe("")
     expect(stripPauseTitle("Fix the parser")).toBe("Fix the parser")
   })
 })

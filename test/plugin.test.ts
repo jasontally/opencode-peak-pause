@@ -125,15 +125,14 @@ describe("Peak Pause lifecycle", () => {
             }),
           )
           expect(fake.emitted.length).toBeGreaterThan(0)
-          expect(fake.title()).toStartWith("⏸ Peak paused")
+          expect(fake.title()).toStartWith("⏸ ")
           expect(fake.title()).toContain("Test session")
 
           yield* (fake.handlers().toggle({}) as Effect.Effect<unknown, never, never>)
           yield* Fiber.join(fiber)
 
-          const state = fake.store.get("session:ses_test") as { deferral?: unknown; phase?: unknown } | undefined
+          const state = fake.store.get("session:ses_test") as { deferral?: unknown } | undefined
           expect(state?.deferral).toBeUndefined()
-          expect(state?.phase).toBeUndefined()
           expect(fake.calls.synthetic).toBe(0)
           expect(fake.title()).toBe("Test session")
           expect(fake.store.get("settings")).toEqual({ enabled: false })
@@ -163,10 +162,9 @@ describe("Peak Pause lifecycle", () => {
           yield* Fiber.join(fiber)
 
           const state = fake.store.get("session:ses_test") as
-            | { deferral?: unknown; overrideUntil?: number; phase?: unknown }
+            | { deferral?: unknown; overrideUntil?: number }
             | undefined
           expect(state?.deferral).toBeUndefined()
-          expect(state?.phase).toBeUndefined()
           expect(state?.overrideUntil).toBeGreaterThan(0)
           expect(fake.store.get("settings")).toEqual({ enabled: true })
           expect(fake.calls.synthetic).toBe(0)
@@ -213,8 +211,6 @@ describe("Peak Pause lifecycle", () => {
               providerID: "p",
               modelID: "m",
               createdAt: 0,
-              lastCacheUseAt: 0,
-              cacheSurvives: false,
             },
           })
           yield* Plugin.effect(fake.host as never)
@@ -229,27 +225,6 @@ describe("Peak Pause lifecycle", () => {
           yield* yieldUntil(() => Effect.sync(() => fake.calls.synthetic === 1))
           const state = fake.store.get("session:ses_test") as { deferral?: unknown } | undefined
           expect(state?.deferral).toBeUndefined()
-        }),
-      ).pipe(Effect.provide(TestClock.layer())),
-    )
-  })
-
-  test("idle does not arm a pause after a global disable", async () => {
-    await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const queue = yield* Queue.unbounded<unknown>()
-          const fake = makeHost(queue)
-          yield* Plugin.effect(fake.host as never)
-          fake.store.set("session:ses_test", { phase: "drain", model: "p/m" })
-
-          yield* (fake.handlers().toggle({}) as Effect.Effect<unknown, never, never>)
-          yield* (fake.hooks["experimental.idle"]!({ sessionID: "ses_test", background: [] }) as Effect.Effect<void, never, never>)
-
-          const state = fake.store.get("session:ses_test") as { phase?: unknown; deferral?: unknown } | undefined
-          expect(state?.phase).toBeUndefined()
-          expect(state?.deferral).toBeUndefined()
-          expect(fake.store.get("settings")).toEqual({ enabled: false })
         }),
       ).pipe(Effect.provide(TestClock.layer())),
     )

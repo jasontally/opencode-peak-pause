@@ -1,15 +1,7 @@
 import { ComposerPill, Command, Plugin } from "@opencode/plugin/gui"
 import { createStore, reconcile } from "solid-js/store"
+import { pauseToast } from "./copy.js"
 import { parseSnapshot, parseToggleResult, PeakPauseRpc, type PauseView, type Snapshot } from "./rpc.js"
-
-const formatUntil = (until: number) => {
-  if (until <= 0) return "off-peak"
-  return new Intl.DateTimeFormat(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZoneName: "short",
-  }).format(new Date(until))
-}
 
 export default Plugin.define({
   i18n: {
@@ -54,10 +46,9 @@ export default Plugin.define({
       if (!announce) return
       for (const pause of snapshot.pauses) {
         if (previous[pause.sessionID]) continue
-        const cache = pause.cacheSurvives ? "The prompt cache stays warm." : "The prompt cache will expire."
         ctx.toast.show({
           title: ctx.t("title"),
-          description: `Peak pricing for ${pause.model}. Paused until ${formatUntil(pause.until)}. ${cache}`,
+          description: pauseToast(pause),
           duration: 15_000,
           actions: [{ label: ctx.t("resume"), run: () => void toggle(pause.sessionID) }],
         })
@@ -88,7 +79,7 @@ export default Plugin.define({
         return {
           label: ctx.t("paused"),
           tone: "warning",
-          title: `Peak pause until ${formatUntil(pause.until)}`,
+          title: pauseToast(pause),
           run: () => void toggle(input.session.id),
         }
       },
