@@ -166,7 +166,7 @@ export const Plugin = define({
           const session = yield* ctx.session.get({ sessionID: Session.ID.make(sessionID) }).pipe(Effect.option)
           if (Option.isNone(session) || !session.value.title) return
           const next = stripPauseTitle(session.value.title)
-          if (next === session.value.title || next === "") return
+          if (next === session.value.title) return
           yield* ctx.session
             .update({ sessionID: Session.ID.make(sessionID), title: next })
             .pipe(Effect.catchCause(warning("failed to restore the Peak Pause title")))
