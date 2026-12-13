@@ -118,14 +118,18 @@ Set `mode` in the plugin options:
 
 The cache survival estimate uses the provider TTL when the model sets one. For
 DeepSeek it uses a measured prior, then learns from this machine's own completed
-steps. A pause that would lose a warm cache is skipped.
+steps. Other models with no TTL use a conservative five-minute step until the
+curve learns. A pause that would lose a warm cache is skipped.
 
 ## Limits
 
-- models.dev has time-of-day pricing for only about 90 provider-model entries
-  across 25 to 30 providers. Every other model never pauses.
+- As of the December 2026 catalog, models.dev has time-of-day pricing for only
+  about 90 provider-model entries across 25 to 30 providers. Every other model
+  never pauses.
 - Cache survival is an estimate. A new session or an unknown model uses a
-  conservative prior. The learned curve needs 50 samples per gap bin.
+  conservative prior. The learned curve needs 50 samples per gap bin. A cold
+  first step still writes its prompt for the next request, so a low cache rate
+  alone does not mark the prefix cold.
 - Peak Pause never sends a keepalive request. A long peak window can still make
   a warm cache expire; the gate then treats it as cold.
 - The skip notice is TUI/desktop only. Mobile shows the title only when a pause

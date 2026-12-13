@@ -69,12 +69,24 @@ From `experimental/v2.0/api.json`:
 - The largest group is one pattern: DeepSeek weekday peak surcharge. `not` plus
   `holiday = "CN"` also appears, which this project cannot evaluate.
 
-## Cache lifetime
+## Cache data
 
-Peak Pause does not use a cache lifetime. models.dev has no reliable lifetime for
-the peak-priced models: DeepSeek documents an automatic cache with no fixed TTL,
-and a cross-provider join only finds an unrelated reseller's explicit cache.
-The plugin therefore parks at the next request without a cache-aware drain.
+models.dev v2 exposes cache read and cache write prices. Some entries also list
+cache write prices by TTL, such as `5m` and `1h`. That is a menu of prices, not
+a guaranteed lifetime: DeepSeek lists an automatic cache with no TTL, and
+OpenCode keeps only the first cache write price.
+
+Peak Pause chooses an estimate in this order:
+
+1. If the model sets `settings.cache.ttl`, the gate uses that TTL.
+2. Otherwise it uses a measured DeepSeek warm-probability prior.
+3. It learns a per-model curve from this machine's completed steps.
+4. With no TTL and no DeepSeek prior, it uses a conservative five-minute step:
+   warm below five minutes, cold after. That is a fallback, not a provider fact.
+There is no cache-aware drain. The gate compares the peak cost with the paused
+cost, including the chance that the cache dies. A warm request with a long wait
+is sent now. A cold request or a short wait can still pause. See
+[`docs/design-cache-aware-pause.md`](design-cache-aware-pause.md).
 
 ## What this means for the plugin
 
@@ -89,5 +101,6 @@ The plugin therefore parks at the next request without a cache-aware drain.
    compute. The cost of that choice is a possible miss on a CN holiday.
 4. Discount-only entries (factor below 1, base price is the peak price) are not
    treated as peak. The plugin targets surcharge windows only.
-5. There is no cache check and no drain. A request already in flight finishes;
-   the next request parks during the surcharge.
+5. The pause is cache-aware. It compares the exact previous step usage, the list
+   prices, and the cache survival estimate. A request already in flight
+   finishes; the next request pauses only when that trade is cheaper.

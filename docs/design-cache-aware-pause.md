@@ -1,8 +1,9 @@
 # Cache-aware pause design
 
-Status: implemented in 0.3.0. Architect reviews: **approve with findings**.
-Review 11 covers exact `session.step.ended` usage; review 12 covers the phase
-plan; review 13 covers the implementation. No blocker or high finding is open.
+Status: Phases 1 and 2 implemented through 0.3.2; Phase 3 deferred. Architect
+reviews: **approve with findings**. Review 11 covers exact `session.step.ended`
+usage; review 12 covers the phase plan; review 13 covers the implementation.
+No blocker or high finding is open.
 
 ## Problem
 
@@ -38,11 +39,11 @@ margin.
 | Input, output, cache read prices | `Model.Info.cost` | Cost math | Reliable |
 | Cache write price and TTL keys (`5m`, `1h`) | models.dev v2 `cache.write` | Write cost, TTL options | Hint; OpenCode keeps only the first TTL |
 | Context tiers | `Model.Info.cost` and raw overrides | Price at the prompt size | Reliable |
-| Requested cache TTL | `Model.Info.settings.cache.ttl` | Survival when set | Reliable when present |
+| Requested cache TTL | `Model.Info.settings.cache.ttl` | Bounds when set | Reliable when present |
 | `session.step.ended` | OpenCode | Exact last primary prompt, cache rate, time | Reliable; one event per successful primary step |
 | `model.request`, `session.idle`, `session.compaction.*` | OpenCode | Request boundaries and resets | Reliable |
-| `http.request` / `http.response` | OpenCode | Cache markers and headers | Not verified; phase 2 |
-| Observed cache rate after gaps | Learned | Survival curve | Learned; static prior ships first |
+| `http.request` / `http.response` | OpenCode | Cache markers and headers | Not used; the step event is sufficient |
+| Observed cache rate after gaps | Learned | Warm curve | Learned; static prior ships first |
 
 Do not use `Session.Info.cost` for decisions. It has no peak multiplier. Do not
 treat a Go subscription session with cost 0 as free: Go has a dollar allowance.
@@ -84,15 +85,15 @@ tier. Otherwise send now.
 - `N_hi` = `2·N_lo + 4096`.
 - `P = lastStepPrompt` (the previous prompt total; a lower bound on the next
   cached prefix). `D = N − P`.
-- `p0` = survival at `now − lastPrimaryAt`, upper bound.
-- `p1` = survival at `resumeAt − lastPrimaryAt`, lower bound.
+- `p0 = bounds(now − lastPrimaryAt).hi`.
+- `p1 = bounds(resumeAt − lastPrimaryAt).lo`.
 - Output is excluded (`O = 0`). It only adds `(fo − 1)·O·po` to the gain, so the
   gate is a lower bound on the saving.
 
 Path factors matter. If a factor scales only input, the cache-read saving is
 different from a uniform 2x. Evaluate the raw factor object per path.
 
-## Survival
+## Bounds
 
 ### Explicit TTL
 
@@ -114,13 +115,13 @@ upgrade is deferred; no current peak model has a TTL.
 ### Unknown TTL
 
 DeepSeek has no TTL and no cache write price. Use the measured prior from 9,746
-consecutive DeepSeek requests:
+consecutive DeepSeek request pairs:
 
 These are warm probabilities from the first 70% of the DeepSeek requests by
 time, not median cache rates. The lower 95% bound is used for `p1`; the upper
 bound is used for `p0`.
 
-| Gap | Warm probability | Lower 95% | Samples |
+| Gap | Warm probability | Lower 95% | Pairs |
 | --- | ---: | ---: | ---: |
 | 0–1 min | 1.000 | 0.999 | 6,051 |
 | 1–5 min | 0.979 | 0.960 | 389 |
@@ -192,7 +193,9 @@ migration that Phase 2 does not need.
 - Compaction: increment the generation and clear the step state.
 - Model switch: increment the generation; state is per model.
 - Interruption: clear the session step state so the next request sends now.
-- Prefix change: not visible. `lastStepCacheRate < 0.10` marks cold.
+- Prefix change other than compaction or a model switch: not visible. The gate
+  does not reset on a low observed cache rate, because a cold step still writes
+  its prompt for the next request.
 - Override: `/peak` sends now and clears the deferral.
 - A host without `session.step.ended`: send now.
 
@@ -200,8 +203,7 @@ migration that Phase 2 does not need.
 
 ```
 CacheProfile {
-  survival(gap): number
-  writePrice: number
+  bounds(gap): { lo: number; hi: number }
   source: "ttl" | "prior" | "learned"
 }
 
@@ -213,7 +215,7 @@ Decision {
 ```
 
 Phase 1 builds the profile from `Model.Info.settings.cache.ttl`, `Model.Info.cost`,
-and the static prior. Phase 2 replaces `survival` with learned bins. Phase 3 is
+and the static prior. Phase 2 replaces `bounds` with learned bins. Phase 3 is
 deferred. Costs are logged, not returned.
 
 ## Modes and UX
@@ -250,7 +252,7 @@ Unit:
 - Per-path factor: input-only 2x differs from uniform 2x.
 - Cold formula with `pw > 0`: prefix write plus suffix input.
 
-Historical replay over 9,746 DeepSeek samples, split 70/30 by time:
+Historical replay over 9,746 DeepSeek request pairs, split 70/30 by time:
 
 1. `balanced` total cost ≤ `never`.
 2. `balanced` total cost ≤ `always`.
@@ -259,10 +261,10 @@ Historical replay over 9,746 DeepSeek samples, split 70/30 by time:
 
 ## Phases
 
-Phase 1 (0.3.0):
+Phase 1 (0.3.0, implemented):
 
 1. Verify event delivery order and the failed-retry path. These are merge gates.
-2. `src/cache.ts`: `survival`, static prior, profile builder, `expectedCost`,
+2. `src/cache.ts`: bounds, static prior, profile builder, `expectedCost`,
    `gain`. Pure.
 3. `src/policy.ts`: `decide` returns `{ action, reason, gain }`.
 4. `src/store.ts`: in-memory step state and `mode`.
@@ -276,10 +278,10 @@ Phase 1.5:
 - One skip notice per session per peak window, from `reason`. TUI/GUI only.
 - No transcript message; no mobile UI change.
 
-Phase 2:
+Phase 2 (implemented):
 
 - Learned per-model survival curve from the same step events.
-- Plugs into `CacheProfile.survival`.
+- Plugs into `CacheProfile.bounds`.
 - Decay and Wilson bounds.
 
 Deferred:
@@ -288,15 +290,12 @@ Deferred:
   model-setting change is invasive and unmeasured. Reject unless measured.
 - Cache keepalive remains rejected.
 
-## Open checks
+## Verified checks
 
-Phase 1 must not merge until checks 1 and 2 are verified.
-
-1. **Phase 1 gate:** is plugin delivery of `session.step.ended` ordered before
-   the next primary `model.request`? The sequence guard keeps the gate safe if
-   delivery lags, but the gate may send now too often.
-2. **Phase 1 gate:** does the failure path mark `record.failure` on a failed
-   retry? A partial step must not overwrite state.
+1. `session.step.ended` delivery is ordered before the next primary request.
+   The sequence guard still sends now if a step is late or missing.
+2. A failed retry marks `record.failure` and emits `session.step.failed`, not
+   `session.step.ended`; the step counter realigns.
 
 Deferred checks, only if the TTL upgrade returns:
 
@@ -308,12 +307,12 @@ Deferred checks, only if the TTL upgrade returns:
 
 - High, superseded: exact `session.step.ended` usage replaces the aggregate
   snapshot and the window rule.
-- High, verify: plugin delivery order of the step event before the next request.
+- High, verified and tested: plugin delivery order of the step event before the next request.
 - Medium, fixed: `P` uses the previous prompt total; the gap anchors at the
   request start; the freshness guard uses sequence counts, not wall clocks.
 - Medium, fixed: the prior table is warm probability, not median cache rate,
   fit on the first 70% by time.
-- Phase 1 merge gates: event delivery order and the failed-retry path.
+- Phase 1 gates: event delivery order and the failed-retry path, both verified.
 - Phase 3 deferred/rejected; no Phase 1 rework.
 - Approved: decision `reason`/`gain`, `CacheProfile` seam, in-memory state,
   static prior, balanced default, Phase 1.5 notice, free/subscription
