@@ -1,8 +1,8 @@
 # Cache-aware pause design
 
-Status: proposed for 0.3.0. Architect review: **approve with findings**; the one
-high finding is folded into phase 1 below. The review is recorded in
-`docs/reviews/arch-review-10.md`.
+Status: proposed for 0.3.0. Architect review: **approve with findings**; the
+window-rule finding is superseded by exact `session.step.ended` usage. The
+current review is `docs/reviews/arch-review-11.md`.
 
 ## Problem
 
@@ -39,7 +39,7 @@ margin.
 | Cache write price and TTL keys (`5m`, `1h`) | models.dev v2 `cache.write` | Write cost, TTL options | Hint; OpenCode keeps only the first TTL |
 | Context tiers | `Model.Info.cost` and raw overrides | Price at the prompt size | Reliable |
 | Requested cache TTL | `Model.Info.settings.cache.ttl` | Survival when set | Reliable when present |
-| `Session.Info.tokens` | OpenCode | Last prompt, cache rate, gaps | Reliable totals; per-request diff has rules |
+| `session.step.ended` | OpenCode | Exact last primary prompt, cache rate, time | Reliable; one event per successful primary step |
 | `model.request`, `session.idle`, `session.compaction.*` | OpenCode | Request boundaries and resets | Reliable |
 | `http.request` / `http.response` | OpenCode | Cache markers and headers | Not verified; phase 2 |
 | Observed cache rate after gaps | Learned | Survival curve | Learned; static prior ships first |
@@ -80,10 +80,10 @@ margin  = max(0.0001, 0.25·E_peak)
 Pause only when `gain > margin` at both `N_lo` and `N_hi`, for every candidate
 tier. Otherwise send now.
 
-- `N_lo` = last accepted primary prompt total.
+- `N_lo` = `lastStepPrompt` (the previous prompt total).
 - `N_hi` = `2·N_lo + 4096`.
-- `P` = last accepted primary cache read plus cache write (the cacheable prefix).
-  `D = N − P`.
+- `P = lastStepPrompt` (the previous prompt total; a lower bound on the next
+  cached prefix). `D = N − P`.
 - `p0` = survival at `now − lastPrimaryAt`, upper bound.
 - `p1` = survival at `resumeAt − lastPrimaryAt`, lower bound.
 - Output is excluded (`O = 0`). It only adds `(fo − 1)·O·po` to the gain, so the
@@ -135,52 +135,53 @@ borrow the next larger bin. Unknown model with no curve: step at 5 minutes
 The 24,971 all-model pairs are only for a generic prior. They are not the
 DeepSeek pass criteria.
 
-## Per-request snapshot
+## Per-step state
 
-`Session.Info.tokens` is cumulative across all requests, including title,
-compaction, and generate. A diff at a primary request can include those tokens.
-Use a window rule:
+Use exact per-step usage, not cumulative counters. OpenCode publishes
+`session.step.ended` for each successful primary assistant step
+(`packages/core/src/session/runner/step.ts:254`). The event carries `sessionID`,
+`assistantMessageID`, `finish`, `cost`, `tokens` (input, output, reasoning,
+cache read, cache write), and files.
 
-1. At every `model.request`, take a snapshot and count the requests in the
-   current window. The delta observed at request k+1 belongs to the window that
-   request k opened.
-2. Accept the delta as primary cache state only when the window has **exactly
-   one** request and its kind is `primary`. Also require every token field to be
-   non-decreasing and `input + cache.read + cache.write > 0`.
-3. Close the window at `session.idle` too, and take a snapshot there, so a
-   late-completing request cannot land in the next primary's delta.
-4. On rejection, keep `lastPrimaryAt` from the hook clock but discard the token
-   state. Use the last accepted primary state. If there is none but the session
-   has tokens, assume warm (`p0 = 1`) to avoid a loss; if the session has no
-   tokens, treat it as cold.
-5. Advance the snapshot every time, even when rejected.
+Title, generate, and compaction do not publish this event. Title and generate
+call the model directly; compaction uses its own stream. The event therefore
+filters the primary path without a window count.
 
-Store in `SessionState`:
+At each primary `model.request`, the gate uses the last step state:
 
 ```
-lastPrimaryAt
-lastPrimaryPrompt
-lastPrimaryCacheable
-lastPrimaryCacheRate
-lastPrimaryModel
-snapshot { input, output, reasoning, cacheRead, cacheWrite }
-window { count, kind }
+lastPrimaryAt       model.request start time
+lastPrimaryModel    providerID/modelID from the primary request
+lastStepPrompt      input + cache.read + cache.write
+lastStepCacheRate   cache.read / lastStepPrompt
 ```
 
-`lastPrimaryAt` is set on every primary start. The cache state is from the last
-accepted primary.
+Set these on each primary `session.step.ended`. `P = lastStepPrompt`. The next
+prompt adds the previous output and the new message, so `D = N − P` includes
+them.
 
-### New session and restart
+### Ordering
 
-- New session, no tokens: cache cold. A pause has no cache penalty.
-- Session has tokens but no accepted snapshot (plugin restart): assume warm
-  (`p0 = 1`) and take `p1` from the survival curve at
-  `resumeAt − lastPrimaryAt`. Do not pause a long wait on an assumption of cold.
-- Compaction: next primary is cold.
+`session.step.ended` is published inside the step, before the next step starts.
+The next primary `model.request` should come after it. Verify that plugin event
+delivery is ordered before the next request before phase 1 merges.
+
+### Retries and failures
+
+A failed attempt publishes `session.step.failed` and no `session.step.ended`.
+The successful retry publishes the only state update. Verify that the failure
+path marks the step as failed before the next attempt.
+
+### Reset and fallback
+
+- New session, no step and no tokens: cache cold. A pause is safe.
+- Session has tokens but no step state (plugin restart): send now. Do not fall
+  back to cumulative counters.
+- Compaction: reset on `session.compaction.*`; the next primary is cold.
 - Model switch: state keyed by `provider/model`; a new model has no history.
-- Prefix change: not visible. `lastPrimaryCacheRate < 0.10` marks cold.
-- Concurrent requests: more than one request in a window; discard.
+- Prefix change: not visible. `lastStepCacheRate < 0.10` marks cold.
 - Override: `/peak` sends now and clears the deferral.
+- A host without `session.step.ended`: send now.
 
 ## Modes and UX
 
@@ -207,9 +208,12 @@ Unit:
 - Compaction: next primary cold, pause allowed.
 - Model switch: no shared state.
 - Tier crossing at `N_hi`: send now.
-- Non-monotone or zero diff: discarded.
-- Title between primaries: the second primary's window has two requests; discard.
-- Title overlapping a primary: both windows discarded.
+- A step event updates the exact prompt and cache rate.
+- A failed step followed by a retry updates state only on the success.
+- A title or compaction step does not overwrite primary state.
+- Restart with tokens but no step state: send now.
+- New session with no tokens: pause allowed.
+- Event delivery: the step event is processed before the next primary request.
 - Per-path factor: input-only 2x differs from uniform 2x.
 - Cold formula with `pw > 0`: prefix write plus suffix input.
 
@@ -227,7 +231,7 @@ Phase 1 (0.3.0):
 - `src/cache.ts`: survival, prior, expected cost, gain.
 - `src/policy.ts`: mode, snapshot state, price and factor inputs.
 - `src/store.ts`: snapshot fields and mode.
-- `src/index.ts`: windowed snapshot, gate, resets.
+- `src/index.ts`: subscribe `session.step.ended`, gate, resets.
 - Tests.
 
 Phase 1.5:
@@ -237,7 +241,7 @@ Phase 1.5:
 
 Phase 2:
 
-- Learned per-model survival curve from accepted windows.
+- Learned per-model survival curve from accepted steps.
 - Decay and Wilson bounds.
 - Replay harness.
 
@@ -252,11 +256,11 @@ Phase 3:
 
 Phase 1 must not merge until checks 1 and 2 are verified.
 
-1. **Phase 1 gate:** when does `Session.Info.tokens` update after a response?
-   The window rule depends on the total being current at the next
-   `model.request`.
-2. **Phase 1 gate:** does `model.request` fire on internal retries? If yes,
-   discard those windows.
+1. **Phase 1 gate:** is plugin delivery of `session.step.ended` ordered before
+   the next primary `model.request`? If delivery is async, the gate can read
+   stale state.
+2. **Phase 1 gate:** does the failure path mark `record.failure` on a failed
+   retry? A partial step must not overwrite state.
 3. Anthropic cache write scope: cold writes the prefix, warm writes the new
    suffix. Verify against the provider docs.
 4. Anthropic default TTL when unset.
@@ -264,13 +268,14 @@ Phase 1 must not merge until checks 1 and 2 are verified.
 
 ## Architect findings
 
-- High, folded: concurrent requests contaminate the token delta. The window
-  count plus `session.idle` close is the fix. Tests added.
-- Medium, fixed in this document: `P` includes cache write, the idle snapshot is
-  explicit, and restart states `p1` from the survival curve.
-- Phase 1 merge gates: token update timing and retry behavior.
-- Approved: cost gate, path factors, static prior, balanced default,
-  per-request snapshots, free/subscription distinction, one-time notice.
+- High, superseded: exact `session.step.ended` usage replaces the aggregate
+  snapshot and the window rule. The window rule is removed from the design.
+- High, verify: plugin delivery order of the step event before the next request.
+- Medium, fixed: `P` uses the previous prompt total, not cache read; the gap
+  anchors at the request start.
+- Phase 1 merge gates: event delivery order and the failed-retry path.
+- Approved: cost gate, path factors, static prior, balanced default, per-step
+  state, free/subscription distinction, one-time notice.
 
 Sizing: `/home/jtally/.local/bin/claude-tokens` on the changed design and review
 files is under the 70k input limit.
