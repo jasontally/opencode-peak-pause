@@ -1,8 +1,8 @@
 # Cache-aware pause design
 
-Status: proposed for 0.3.0. Architect review: **approve with findings**; the
-window-rule finding is superseded by exact `session.step.ended` usage. The
-current review is `docs/reviews/arch-review-11.md`.
+Status: proposed for 0.3.0. Architect reviews: **approve with findings**.
+Review 11 covers exact `session.step.ended` usage; review 12 covers the phase
+plan and the Phase 1 checklist.
 
 ## Problem
 
@@ -108,32 +108,37 @@ Anthropic offers 5m and 1h. models.dev prices both:
 - Haiku 5.5: write 5m $0.125/M, 1h $0.20/M; read $0.01/M.
 - Sonnet 5.5: write 5m $2.50/M, 1h $4.00/M; read $0.10/M.
 
-The 1h option can survive a peak window but costs more to write. Treat a TTL
-upgrade as phase 3.
+The 1h option can survive a peak window but costs more to write. The TTL
+upgrade is deferred; no current peak model has a TTL.
 
 ### Unknown TTL
 
 DeepSeek has no TTL and no cache write price. Use the measured prior from 9,746
 consecutive DeepSeek requests:
 
-| Gap | Warm survival | Samples |
-| --- | ---: | ---: |
-| 0–1 min | 0.997 | 8,707 |
-| 1–5 min | 0.986 | 500 |
-| 5–15 min | 0.984 | 187 |
-| 15–30 min | 0.968 | 93 |
-| 30–60 min | 0.61 | 90 |
-| 60–120 min | 0.35 | 55 |
-| 120–360 min | 0.25 | 69 |
-| 6–24 h | 0.26 | 35 |
-| ≥24 h | 0.0 | 10 |
+These are warm probabilities from the first 70% of the DeepSeek requests by
+time, not median cache rates. The lower 95% bound is used for `p1`; the upper
+bound is used for `p0`.
+
+| Gap | Warm probability | Lower 95% | Samples |
+| --- | ---: | ---: | ---: |
+| 0–1 min | 1.000 | 0.999 | 6,051 |
+| 1–5 min | 0.979 | 0.960 | 389 |
+| 5–15 min | 0.993 | 0.963 | 148 |
+| 15–30 min | 0.975 | 0.913 | 80 |
+| 30–60 min | 0.672 | 0.553 | 67 |
+| 60–120 min | 0.413 | 0.283 | 46 |
+| 2–6 h | 0.315 | 0.207 | 54 |
+| 6–24 h | 0.450 | 0.258 | 20 |
+| ≥24 h | 0.000 | 0.000 | 2 |
 
 Use the Wilson 95% bound: upper for `p0`, lower for `p1`. Bins under 50 samples
 borrow the next larger bin. Unknown model with no curve: step at 5 minutes
 (warm below 4 minutes, cold otherwise).
 
-The 24,971 all-model pairs are only for a generic prior. They are not the
-DeepSeek pass criteria.
+Fit the prior on the first 70% by time. Do not refit after the test. The 24,971
+all-model pairs are only for a generic prior; they are not the DeepSeek pass
+criteria.
 
 ## Per-step state
 
@@ -143,45 +148,71 @@ Use exact per-step usage, not cumulative counters. OpenCode publishes
 `assistantMessageID`, `finish`, `cost`, `tokens` (input, output, reasoning,
 cache read, cache write), and files.
 
-Title, generate, and compaction do not publish this event. Title and generate
-call the model directly; compaction uses its own stream. The event therefore
+Title, generate, and compaction do not publish this event. The event therefore
 filters the primary path without a window count.
 
-At each primary `model.request`, the gate uses the last step state:
+State, in memory only:
 
 ```
 lastPrimaryAt       model.request start time
 lastPrimaryModel    providerID/modelID from the primary request
 lastStepPrompt      input + cache.read + cache.write
 lastStepCacheRate   cache.read / lastStepPrompt
+requestSeq          primary requests started
+stepSeq             successful step events seen
+requestGeneration   generation captured at the last primary request
+generation          increment on compaction or model switch
 ```
 
-Set these on each primary `session.step.ended`. `P = lastStepPrompt`. The next
-prompt adds the previous output and the new message, so `D = N − P` includes
-them.
+### Freshness guard
 
-### Ordering
+Use sequence counts, not two wall clocks:
 
-`session.step.ended` is published inside the step, before the next step starts.
-The next primary `model.request` should come after it. Verify that plugin event
-delivery is ordered before the next request before phase 1 merges.
+- At the gate, before incrementing for the current request: if
+  `stepSeq < requestSeq`, the previous request has no step. Send now. Then
+  increment `requestSeq`, store the start time, the model, and
+  `requestGeneration = generation`.
+- On each `session.step.ended`: if `requestGeneration === generation`,
+  `stepSeq += 1`, then update prompt and cache rate. Otherwise ignore the late
+  step.
+- This covers delayed delivery, concurrent requests, failed steps, and a retry
+  that never emits.
+- A late step from before a compaction or model switch is ignored by the
+  generation check.
 
-### Retries and failures
-
-A failed attempt publishes `session.step.failed` and no `session.step.ended`.
-The successful retry publishes the only state update. Verify that the failure
-path marks the step as failed before the next attempt.
+No per-session persistence in Phase 1. After a restart, the first request sends
+now. A new session with zero tokens is cold and may pause. This avoids a storage
+migration that Phase 2 does not need.
 
 ### Reset and fallback
 
-- New session, no step and no tokens: cache cold. A pause is safe.
-- Session has tokens but no step state (plugin restart): send now. Do not fall
-  back to cumulative counters.
-- Compaction: reset on `session.compaction.*`; the next primary is cold.
-- Model switch: state keyed by `provider/model`; a new model has no history.
+- New session, no tokens: cache cold. A pause is safe.
+- Tokens but no state (plugin restart): send now.
+- Compaction: increment the generation and clear the step state.
+- Model switch: increment the generation; state is per model.
 - Prefix change: not visible. `lastStepCacheRate < 0.10` marks cold.
 - Override: `/peak` sends now and clears the deferral.
 - A host without `session.step.ended`: send now.
+
+## Gate interface
+
+```
+CacheProfile {
+  survival(gap): number
+  writePrice: number
+  source: "ttl" | "prior" | "learned"
+}
+
+Decision {
+  action: "allow" | "hold"
+  reason: string
+  gain: number
+}
+```
+
+Phase 1 builds the profile from `Model.Info.settings.cache.ttl`, `Model.Info.cost`,
+and the static prior. Phase 2 replaces `survival` with learned bins. Phase 3 is
+deferred. Costs are logged, not returned.
 
 ## Modes and UX
 
@@ -228,54 +259,63 @@ Historical replay over 9,746 DeepSeek samples, split 70/30 by time:
 
 Phase 1 (0.3.0):
 
-- `src/cache.ts`: survival, prior, expected cost, gain.
-- `src/policy.ts`: mode, snapshot state, price and factor inputs.
-- `src/store.ts`: snapshot fields and mode.
-- `src/index.ts`: subscribe `session.step.ended`, gate, resets.
-- Tests.
+1. Verify event delivery order and the failed-retry path. These are merge gates.
+2. `src/cache.ts`: `survival`, static prior, profile builder, `expectedCost`,
+   `gain`. Pure.
+3. `src/policy.ts`: `decide` returns `{ action, reason, gain }`.
+4. `src/store.ts`: in-memory step state and `mode`.
+5. `src/index.ts`: update state on primary `model.request` and
+   `session.step.ended`; sequence freshness guard; reset on compaction and model
+   switch.
+6. Tests and the 70/30 replay.
 
 Phase 1.5:
 
-- `src/rpc.ts` / TUI / GUI: one skip notice per session per peak window.
+- One skip notice per session per peak window, from `reason`. TUI/GUI only.
 - No transcript message; no mobile UI change.
 
 Phase 2:
 
-- Learned per-model survival curve from accepted steps.
+- Learned per-model survival curve from the same step events.
+- Plugs into `CacheProfile.survival`.
 - Decay and Wilson bounds.
-- Replay harness.
 
-Phase 3:
+Deferred:
 
-- Longer TTL upgrade for Anthropic when the write cost is below the cold
-  penalty.
-- Keepalive remains rejected: each ping costs a peak read and long pauses need
-  several.
+- Longer TTL upgrade for Anthropic. No current peak model has a TTL; a global
+  model-setting change is invasive and unmeasured. Reject unless measured.
+- Cache keepalive remains rejected.
 
 ## Open checks
 
 Phase 1 must not merge until checks 1 and 2 are verified.
 
 1. **Phase 1 gate:** is plugin delivery of `session.step.ended` ordered before
-   the next primary `model.request`? If delivery is async, the gate can read
-   stale state.
+   the next primary `model.request`? The sequence guard keeps the gate safe if
+   delivery lags, but the gate may send now too often.
 2. **Phase 1 gate:** does the failure path mark `record.failure` on a failed
    retry? A partial step must not overwrite state.
+
+Deferred checks, only if the TTL upgrade returns:
+
 3. Anthropic cache write scope: cold writes the prefix, warm writes the new
-   suffix. Verify against the provider docs.
-4. Anthropic default TTL when unset.
-5. The 1h write price in OpenCode (`Model.Info.cost` keeps the first TTL).
+   suffix.
+4. Anthropic default TTL and the 1h write price.
 
 ## Architect findings
 
 - High, superseded: exact `session.step.ended` usage replaces the aggregate
-  snapshot and the window rule. The window rule is removed from the design.
+  snapshot and the window rule.
 - High, verify: plugin delivery order of the step event before the next request.
-- Medium, fixed: `P` uses the previous prompt total, not cache read; the gap
-  anchors at the request start.
+- Medium, fixed: `P` uses the previous prompt total; the gap anchors at the
+  request start; the freshness guard uses sequence counts, not wall clocks.
+- Medium, fixed: the prior table is warm probability, not median cache rate,
+  fit on the first 70% by time.
 - Phase 1 merge gates: event delivery order and the failed-retry path.
-- Approved: cost gate, path factors, static prior, balanced default, per-step
-  state, free/subscription distinction, one-time notice.
+- Phase 3 deferred/rejected; no Phase 1 rework.
+- Approved: decision `reason`/`gain`, `CacheProfile` seam, in-memory state,
+  static prior, balanced default, Phase 1.5 notice, free/subscription
+  distinction.
 
 Sizing: `/home/jtally/.local/bin/claude-tokens` on the changed design and review
 files is under the 70k input limit.
