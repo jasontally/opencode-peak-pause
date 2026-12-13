@@ -85,7 +85,10 @@ const NoticeJson = {
 
 const InputJson = {
   type: "object",
-  properties: { sessionID: { type: "string" } },
+  properties: {
+    sessionID: { type: "string" },
+    action: { type: "string", enum: ["on", "off"] },
+  },
   additionalProperties: false,
 } as const
 

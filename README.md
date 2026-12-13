@@ -29,17 +29,18 @@ See [`docs/design-cache-aware-pause.md`](docs/design-cache-aware-pause.md).
 ## Command
 
 `/peak` is a server command. Every client, including the mobile app, lists it
-from the server. It takes no arguments:
+from the server:
 
-| State | Action |
+| Input | Action |
 | --- | --- |
-| This session is paused | Resume this session until the window ends |
-| Peak Pause is enabled | Disable Peak Pause for every session |
-| Peak Pause is disabled | Enable Peak Pause |
+| `/peak` on a paused session | Resume this session until the window ends |
+| `/peak` on any other session | Show the global state; change nothing |
+| `/peak off` | Disable Peak Pause for every session |
+| `/peak on` | Enable Peak Pause for every session |
 
-Pause and resume are per session. Enable and disable are global. On a session
-that is not paused, `/peak` disables Peak Pause for every session; the next
-`/peak` enables it again.
+Pause and resume are per session. Enable and disable are global. A bare `/peak`
+never disables the plugin; it tells you to run `/peak off` when disabled is what
+you want. This is the second-step confirmation.
 
 While paused, the session title becomes `⏸ 4h · <original title>`. It counts
 down in hours, then minutes, then seconds. The marker is restored on resume and

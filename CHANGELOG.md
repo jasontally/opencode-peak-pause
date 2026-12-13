@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+- A bare `/peak` now shows status and never disables the plugin. Use
+  `/peak off` to disable and `/peak on` to enable.
+- The RPC `toggle` method accepts an explicit `on` or `off` action.
+
 ## 0.3.0
 
 - Add the `balanced` cache-aware cost gate. Pause only when the expected peak

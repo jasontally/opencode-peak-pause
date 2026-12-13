@@ -35,7 +35,10 @@ function makeHost(queue: Queue.Queue<unknown>, steps?: Queue.Queue<unknown>) {
   let handlers: Record<string, (input: unknown) => Effect.Effect<unknown, unknown>> = {}
   const calls = { synthetic: 0, notices: [] as string[] }
   let title = "Test session"
-  const commands: Array<{ name: string; execute: (input: { sessionID: string }) => Effect.Effect<void, never, never> }> = []
+  const commands: Array<{
+    name: string
+    execute: (input: { sessionID: string; prompt?: { text: string } }) => Effect.Effect<void, never, never>
+  }> = []
 
   const storage = {
     get: (key: string) => Effect.sync(() => store.get(key)),
@@ -145,7 +148,7 @@ describe("Peak Pause lifecycle", () => {
           expect(fake.title()).toStartWith("⏸ ")
           expect(fake.title()).toContain("Test session")
 
-          yield* (fake.handlers().toggle({}) as Effect.Effect<unknown, never, never>)
+          yield* (fake.handlers().toggle({ action: "off" }) as Effect.Effect<unknown, never, never>)
           yield* Fiber.join(fiber)
 
           const state = fake.store.get("session:ses_test") as { deferral?: unknown } | undefined
@@ -190,6 +193,33 @@ describe("Peak Pause lifecycle", () => {
     )
   })
 
+  test("a bare command resumes a paused session", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<unknown>()
+          const fake = makeHost(queue)
+          yield* Plugin.effect(fake.host as never)
+          const fiber = yield* (fake.hooks["model.request"]!(EVENT) as Effect.Effect<void, never, never>).pipe(
+            Effect.forkScoped,
+          )
+          yield* yieldUntil(() =>
+            Effect.sync(() => {
+              const state = fake.store.get("session:ses_test") as { deferral?: unknown } | undefined
+              return state?.deferral !== undefined
+            }),
+          )
+          const command = fake.commands.find((entry) => entry.name === "peak")
+          yield* command!.execute({ sessionID: "ses_test", prompt: { text: "" } })
+          yield* Fiber.join(fiber)
+          const state = fake.store.get("session:ses_test") as { deferral?: unknown } | undefined
+          expect(state?.deferral).toBeUndefined()
+          expect(fake.title()).toBe("Test session")
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    )
+  })
+
   test("a duplicate hold joins the first and is released with it", async () => {
     await Effect.runPromise(
       Effect.scoped(
@@ -207,7 +237,7 @@ describe("Peak Pause lifecycle", () => {
           const second = yield* (fake.hooks["model.request"]!(EVENT) as Effect.Effect<void, never, never>).pipe(Effect.forkScoped)
           yield* Effect.yieldNow
 
-          yield* (fake.handlers().toggle({}) as Effect.Effect<unknown, never, never>)
+          yield* (fake.handlers().toggle({ action: "off" }) as Effect.Effect<unknown, never, never>)
           yield* Fiber.join(first)
           yield* Fiber.join(second)
           expect(fake.calls.synthetic).toBe(0)
@@ -284,9 +314,18 @@ describe("Peak Pause lifecycle", () => {
           yield* Plugin.effect(fake.host as never)
           const command = fake.commands.find((entry) => entry.name === "peak")
           expect(command).toBeDefined()
-          yield* command!.execute({ sessionID: "ses_test" })
+          yield* command!.execute({ sessionID: "ses_test", prompt: { text: "" } })
+          expect(fake.store.get("settings")).toEqual({ enabled: true })
+          expect(fake.calls.notices.at(-1)).toContain("Run /peak off to disable")
+          yield* command!.execute({ sessionID: "ses_test", prompt: { text: "off" } })
           expect(fake.store.get("settings")).toEqual({ enabled: false })
           expect(fake.calls.notices.at(-1)).toContain("Peak Pause disabled")
+          yield* command!.execute({ sessionID: "ses_test", prompt: { text: "on" } })
+          expect(fake.store.get("settings")).toEqual({ enabled: true })
+          expect(fake.calls.notices.at(-1)).toContain("Peak Pause enabled")
+          yield* command!.execute({ sessionID: "ses_test", prompt: { text: "bogus" } })
+          expect(fake.store.get("settings")).toEqual({ enabled: true })
+          expect(fake.calls.notices.at(-1)).toContain("Usage: /peak")
         }),
       ).pipe(Effect.provide(TestClock.layer())),
     )

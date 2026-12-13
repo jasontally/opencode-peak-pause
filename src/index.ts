@@ -514,7 +514,27 @@ export const Plugin = define({
       yield* Effect.logInfo("Peak Pause delivered a recovery continuation", { sessionID })
     })
 
-    const toggle = Effect.fn("PeakPausePlugin.toggle")(function* (sessionID: string | undefined) {
+    const toggle = Effect.fn("PeakPausePlugin.toggle")(function* (
+      sessionID: string | undefined,
+      action?: "on" | "off",
+    ) {
+      if (action === "off") {
+        if (!settings.enabled) {
+          return { ...snapshot(yield* Clock.currentTimeMillis), message: "Peak Pause is already disabled." }
+        }
+        yield* writeSettings({ enabled: false })
+        yield* releaseAll
+        yield* emit()
+        return { ...snapshot(yield* Clock.currentTimeMillis), message: "Peak Pause disabled." }
+      }
+      if (action === "on") {
+        if (settings.enabled) {
+          return { ...snapshot(yield* Clock.currentTimeMillis), message: "Peak Pause is already enabled." }
+        }
+        yield* writeSettings({ enabled: true })
+        yield* emit()
+        return { ...snapshot(yield* Clock.currentTimeMillis), message: "Peak Pause enabled." }
+      }
       if (sessionID) {
         const state = yield* readState(sessionID)
         if (state.deferral !== undefined) {
@@ -533,15 +553,12 @@ export const Plugin = define({
           return { ...snapshot(yield* Clock.currentTimeMillis), message: "Peak Pause resumed this session." }
         }
       }
-      if (settings.enabled) {
-        yield* writeSettings({ enabled: false })
-        yield* releaseAll
-        yield* emit()
-        return { ...snapshot(yield* Clock.currentTimeMillis), message: "Peak Pause disabled." }
+      return {
+        ...snapshot(yield* Clock.currentTimeMillis),
+        message: settings.enabled
+          ? "Peak Pause is enabled. Run /peak off to disable it."
+          : "Peak Pause is disabled. Run /peak on to enable it.",
       }
-      yield* writeSettings({ enabled: true })
-      yield* emit()
-      return { ...snapshot(yield* Clock.currentTimeMillis), message: "Peak Pause enabled." }
     })
 
     yield* adoptCatalog()
@@ -553,7 +570,7 @@ export const Plugin = define({
           Effect.gen(function* () {
             return snapshot(yield* Clock.currentTimeMillis)
           }),
-        toggle: (input) => toggle(readSessionID(input)),
+        toggle: (input) => toggle(readSessionID(input), readAction(input)),
       })
       .pipe(Effect.orDie)
     publish = registration
@@ -562,10 +579,24 @@ export const Plugin = define({
       .transform((editor) => {
         editor.add({
           name: "peak",
-          description: "Resume this session, or toggle Peak Pause on or off",
-          execute: ({ sessionID }) =>
+          description: "Resume this session, or show status. Use /peak off to disable.",
+          execute: ({ sessionID, prompt }) =>
             Effect.gen(function* () {
-              const result = yield* toggle(sessionID)
+              const argument = prompt.text.trim().toLowerCase()
+              const action =
+                argument === "off" ? "off" : argument === "on" ? "on" : argument === "" ? undefined : "invalid"
+              if (action === "invalid") {
+                yield* ctx.session
+                  .synthetic({
+                    sessionID: Session.ID.make(sessionID),
+                    text: "Usage: /peak, /peak off, or /peak on.",
+                    resume: false,
+                    metadata: { source: "peak-pause" },
+                  })
+                  .pipe(Effect.catchCause(warning("failed to report the Peak Pause command")))
+                return
+              }
+              const result = yield* toggle(sessionID, action)
               yield* ctx.session
                 .synthetic({
                   sessionID: Session.ID.make(sessionID),
@@ -745,6 +776,12 @@ export const Plugin = define({
     )
   }),
 })
+
+function readAction(input: unknown): "on" | "off" | undefined {
+  if (typeof input !== "object" || input === null) return undefined
+  const value = (input as { action?: unknown }).action
+  return value === "on" || value === "off" ? value : undefined
+}
 
 function parseMode(value: unknown): Mode {
   return value === "always" || value === "off" ? value : "balanced"

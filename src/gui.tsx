@@ -8,7 +8,7 @@ export default Plugin.define({
     en: {
       title: "Peak Pause",
       command: "Peak Pause",
-      commandDescription: "Resume this session, or turn Peak Pause on or off",
+      commandDescription: "Resume this session, or show status. Use /peak off to disable.",
       resume: "Resume",
       paused: "Peak pause",
     },
@@ -97,7 +97,7 @@ export default Plugin.define({
     const removeCommand = ctx.add(
       Command,
       (): Command => ({
-        id: "toggle",
+        id: "status",
         title: ctx.t("command"),
         description: ctx.t("commandDescription"),
         run: () => {
