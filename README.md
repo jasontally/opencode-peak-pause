@@ -34,13 +34,14 @@ from the server:
 | Input | Action |
 | --- | --- |
 | `/peak` on a paused session | Resume this session until the window ends |
-| `/peak` on any other session | Show the global state; change nothing |
+| `/peak` on any other session | Show status; if disabled, enable it |
 | `/peak off` | Disable Peak Pause for every session |
 | `/peak on` | Enable Peak Pause for every session |
 
 Pause and resume are per session. Enable and disable are global. A bare `/peak`
-never disables the plugin; it tells you to run `/peak off` when disabled is what
-you want. This is the second-step confirmation.
+never disables the plugin. If it is disabled, a bare `/peak` enables it and
+shows the status. Disabling always requires the explicit `/peak off`. This is
+the second-step confirmation.
 
 While paused, the session title becomes `⏸ 4h · <original title>`. It counts
 down in hours, then minutes, then seconds. The marker is restored on resume and

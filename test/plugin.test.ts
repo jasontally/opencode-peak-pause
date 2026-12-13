@@ -320,12 +320,57 @@ describe("Peak Pause lifecycle", () => {
           yield* command!.execute({ sessionID: "ses_test", prompt: { text: "off" } })
           expect(fake.store.get("settings")).toEqual({ enabled: false })
           expect(fake.calls.notices.at(-1)).toContain("Peak Pause disabled")
+          yield* command!.execute({ sessionID: "ses_test", prompt: { text: "" } })
+          expect(fake.store.get("settings")).toEqual({ enabled: true })
+          expect(fake.calls.notices.at(-1)).toContain("was disabled and is now enabled")
           yield* command!.execute({ sessionID: "ses_test", prompt: { text: "on" } })
           expect(fake.store.get("settings")).toEqual({ enabled: true })
-          expect(fake.calls.notices.at(-1)).toContain("Peak Pause enabled")
+          expect(fake.calls.notices.at(-1)).toContain("already enabled")
           yield* command!.execute({ sessionID: "ses_test", prompt: { text: "bogus" } })
           expect(fake.store.get("settings")).toEqual({ enabled: true })
           expect(fake.calls.notices.at(-1)).toContain("Usage: /peak")
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    )
+  })
+
+  test("the RPC bare toggle enables a disabled plugin", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<unknown>()
+          const fake = makeHost(queue)
+          fake.store.set("settings", { enabled: false })
+          yield* Plugin.effect(fake.host as never)
+          yield* (fake.handlers().toggle({}) as Effect.Effect<unknown, never, never>)
+          expect(fake.store.get("settings")).toEqual({ enabled: true })
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    )
+  })
+
+  test("the command disables globally while a session is paused", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<unknown>()
+          const fake = makeHost(queue)
+          yield* Plugin.effect(fake.host as never)
+          const fiber = yield* (fake.hooks["model.request"]!(EVENT) as Effect.Effect<void, never, never>).pipe(
+            Effect.forkScoped,
+          )
+          yield* yieldUntil(() =>
+            Effect.sync(() => {
+              const state = fake.store.get("session:ses_test") as { deferral?: unknown } | undefined
+              return state?.deferral !== undefined
+            }),
+          )
+          const command = fake.commands.find((entry) => entry.name === "peak")
+          yield* command!.execute({ sessionID: "ses_test", prompt: { text: "off" } })
+          yield* Fiber.join(fiber)
+          expect(fake.store.get("settings")).toEqual({ enabled: false })
+          expect(fake.title()).toBe("Test session")
+          expect(fake.calls.notices.at(-1)).toContain("Peak Pause disabled")
         }),
       ).pipe(Effect.provide(TestClock.layer())),
     )

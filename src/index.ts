@@ -553,11 +553,17 @@ export const Plugin = define({
           return { ...snapshot(yield* Clock.currentTimeMillis), message: "Peak Pause resumed this session." }
         }
       }
+      if (!settings.enabled) {
+        yield* writeSettings({ enabled: true })
+        yield* emit()
+        return {
+          ...snapshot(yield* Clock.currentTimeMillis),
+          message: "Peak Pause was disabled and is now enabled. Run /peak off to disable it.",
+        }
+      }
       return {
         ...snapshot(yield* Clock.currentTimeMillis),
-        message: settings.enabled
-          ? "Peak Pause is enabled. Run /peak off to disable it."
-          : "Peak Pause is disabled. Run /peak on to enable it.",
+        message: "Peak Pause is enabled. Run /peak off to disable it.",
       }
     })
 

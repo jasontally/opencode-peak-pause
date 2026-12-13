@@ -8,7 +8,7 @@ export default Plugin.define({
     en: {
       title: "Peak Pause",
       command: "Peak Pause",
-      commandDescription: "Resume this session, or show status. Use /peak off to disable.",
+      commandDescription: "Resume this session, enable if off, or show status. Use /peak off to disable.",
       resume: "Resume",
       paused: "Peak pause",
     },

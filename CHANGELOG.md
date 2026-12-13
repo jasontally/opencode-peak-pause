@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- A bare `/peak` now enables Peak Pause when it is disabled, then shows status.
+  Disabling still requires `/peak off`.
+
 ## 0.3.1
 
 - A bare `/peak` now shows status and never disables the plugin. Use
