@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import Plugin from "../../src/gui"
-import { pauseToast } from "../../src/copy.js"
+import { cacheSkipMessage, pauseToast } from "../../src/copy.js"
 import { pause, snapshot } from "../fixtures/pause.js"
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -11,7 +11,7 @@ function makeContext() {
   const toasts: Array<Record<string, unknown>> = []
   const adds: Add[] = []
   const toggles: Array<Record<string, unknown>> = []
-  let changed: ((event: { data: unknown }) => void) | undefined
+  const handlers: Record<string, (event: { data: unknown }) => void> = {}
   let unsubscribed = false
   let removed = 0
 
@@ -22,8 +22,8 @@ function makeContext() {
       return { message: "Resumed this session.", enabled: true, pauses: [] }
     },
     events: {
-      on: (_name: string, handler: (event: { data: unknown }) => void) => {
-        changed = handler
+      on: (name: string, handler: (event: { data: unknown }) => void) => {
+        handlers[name] = handler
         return () => {
           unsubscribed = true
         }
@@ -51,7 +51,7 @@ function makeContext() {
     toasts,
     adds,
     toggles,
-    emit: (data: unknown) => changed?.({ data }),
+    emit: (name: string, data: unknown) => handlers[name]?.({ data }),
     unsubscribed: () => unsubscribed,
     removed: () => removed,
   }
@@ -63,7 +63,7 @@ describe("Peak Pause desktop", () => {
     const off = Plugin.setup!(fake.context as never)
     await flush()
 
-    fake.emit(snapshot)
+    fake.emit("changed", snapshot)
     const toast = fake.toasts.at(-1) as {
       title: string
       description: string
@@ -87,7 +87,7 @@ describe("Peak Pause desktop", () => {
     const fake = makeContext()
     const off = Plugin.setup!(fake.context as never)
     await flush()
-    fake.emit(snapshot)
+    fake.emit("changed", snapshot)
 
     const pill = fake.adds[0]?.factory as {
       show: (input: { session: { id: string } }) => Record<string, unknown> | undefined
@@ -97,6 +97,22 @@ describe("Peak Pause desktop", () => {
     ;(shown?.run as () => void)()
     await flush()
     expect(fake.toggles).toEqual([{ sessionID: pause.sessionID }])
+
+    if (typeof off === "function") off()
+  })
+
+  test("shows a cache-skip notice", async () => {
+    const fake = makeContext()
+    const off = Plugin.setup!(fake.context as never)
+    await flush()
+
+    fake.emit("notice", { sessionID: pause.sessionID, reason: "cache-risk" })
+
+    expect(fake.toasts.at(-1)).toEqual({
+      title: "Peak Pause",
+      description: cacheSkipMessage,
+      duration: 6_000,
+    })
 
     if (typeof off === "function") off()
   })

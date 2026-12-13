@@ -17,6 +17,12 @@ export const SnapshotSchema = Schema.Struct({
 })
 export type Snapshot = Schema.Schema.Type<typeof SnapshotSchema>
 
+export const NoticeSchema = Schema.Struct({
+  sessionID: Schema.String,
+  reason: Schema.String,
+})
+export type Notice = Schema.Schema.Type<typeof NoticeSchema>
+
 export const ToggleResultSchema = Schema.Struct({
   ...SnapshotSchema.fields,
   message: Schema.String,
@@ -25,12 +31,16 @@ export type ToggleResult = Schema.Schema.Type<typeof ToggleResultSchema>
 
 const decodeSnapshot = Schema.decodeUnknownOption(SnapshotSchema)
 const decodeToggleResult = Schema.decodeUnknownOption(ToggleResultSchema)
+const decodeNotice = Schema.decodeUnknownOption(NoticeSchema)
 
 export const parseSnapshot = (value: unknown): Snapshot | undefined =>
   Option.getOrUndefined(decodeSnapshot(value))
 
 export const parseToggleResult = (value: unknown): ToggleResult | undefined =>
   Option.getOrUndefined(decodeToggleResult(value))
+
+export const parseNotice = (value: unknown): Notice | undefined =>
+  Option.getOrUndefined(decodeNotice(value))
 
 const PauseJson = {
   type: "object",
@@ -63,6 +73,16 @@ const ToggleJson = {
   additionalProperties: false,
 } as const
 
+const NoticeJson = {
+  type: "object",
+  properties: {
+    sessionID: { type: "string" },
+    reason: { type: "string" },
+  },
+  required: ["sessionID", "reason"],
+  additionalProperties: false,
+} as const
+
 const InputJson = {
   type: "object",
   properties: { sessionID: { type: "string" } },
@@ -77,7 +97,9 @@ export const PeakPauseRpc = Rpc.define({
   },
   events: {
     changed: { schema: SnapshotJson },
+    notice: { schema: NoticeJson },
   },
 })
 
 export const CHANGED_EVENT = `rpc.${PEAK_RPC_ID}.changed` as const
+export const NOTICE_EVENT = `rpc.${PEAK_RPC_ID}.notice` as const

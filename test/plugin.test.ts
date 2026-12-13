@@ -3,6 +3,7 @@ import { Effect, Exit, Fiber, Queue, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { Plugin } from "../src/index.js"
 import { PEAK_RPC_ID } from "../src/rpc.js"
+import { readCurve } from "../src/curve.js"
 
 type Json = Schema.Json
 type Hook = (event: unknown) => Effect.Effect<void, never, unknown>
@@ -15,12 +16,22 @@ const RULE = {
 
 const EVENT = { sessionID: "ses_test", model: { providerID: "p", id: "m" }, kind: "primary" }
 
-function makeHost(queue: Queue.Queue<unknown>) {
+const MODEL = {
+  providerID: "p",
+  modelID: "m",
+  name: "Model M",
+  cost: [{ input: 1, output: 2, cache: { read: 0.1, write: 0 } }],
+  settings: { cache: { ttl: "1h" } },
+  limit: { context: 1_000_000, input: 1_000_000, output: 100_000 },
+}
+
+function makeHost(queue: Queue.Queue<unknown>, steps?: Queue.Queue<unknown>) {
   const store = new Map<string, Json>()
   store.set("settings", { enabled: true })
   store.set("catalog", { at: Date.now(), rules: [RULE] })
   const hooks: Record<string, Hook> = {}
   const emitted: unknown[] = []
+  const notices: unknown[] = []
   let handlers: Record<string, (input: unknown) => Effect.Effect<unknown, unknown>> = {}
   const calls = { synthetic: 0, notices: [] as string[] }
   let title = "Test session"
@@ -46,7 +57,7 @@ function makeHost(queue: Queue.Queue<unknown>) {
     options: {},
     storage,
     model: {
-      list: () => Effect.succeed({ data: [] }),
+      list: () => Effect.succeed({ data: [MODEL] }),
     },
     provider: {
       get: () => Effect.succeed({ data: { settings: {} } }),
@@ -81,9 +92,10 @@ function makeHost(queue: Queue.Queue<unknown>) {
           handlers = value
           return {
             events: {
-              emit: (_name: string, data: unknown) =>
+              emit: (name: string, data: unknown) =>
                 Effect.sync(() => {
                   emitted.push(data)
+                  if (name === "notice") notices.push(data)
                 }),
             },
             dispose: Effect.void,
@@ -91,11 +103,16 @@ function makeHost(queue: Queue.Queue<unknown>) {
         }),
     },
     event: {
-      subscribe: () => Stream.fromQueue(queue as Queue.Queue<any>),
+      subscribe: (input?: { types?: readonly string[] }) =>
+        input?.types?.includes("session.step.ended")
+          ? steps
+            ? Stream.fromQueue(steps as Queue.Queue<any>)
+            : Stream.empty
+          : Stream.fromQueue(queue as Queue.Queue<any>),
     },
   }
 
-  return { host, store, hooks, emitted, calls, commands, title: () => title, handlers: () => handlers }
+  return { host, store, hooks, emitted, notices, calls, commands, title: () => title, handlers: () => handlers }
 }
 
 const yieldUntil = (check: () => Effect.Effect<boolean>) =>
@@ -270,6 +287,171 @@ describe("Peak Pause lifecycle", () => {
           yield* command!.execute({ sessionID: "ses_test" })
           expect(fake.store.get("settings")).toEqual({ enabled: false })
           expect(fake.calls.notices.at(-1)).toContain("Peak Pause disabled")
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    )
+  })
+
+  test("sends a warm long wait now and emits one cache notice", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<unknown>()
+          const steps = yield* Queue.unbounded<unknown>()
+          const fake = makeHost(queue, steps)
+          fake.store.set("catalog", {
+            at: Date.now(),
+            rules: [
+              {
+                ...RULE,
+                multipliers: [{ when: { utc_hours: { gte: "02:00", lt: "04:00" } }, factor: 2 }],
+              },
+            ],
+          })
+          yield* Plugin.effect(fake.host as never)
+          yield* TestClock.adjust("90 minutes")
+          yield* (fake.hooks["model.request"]!(EVENT) as Effect.Effect<void>)
+          yield* Queue.offer(steps, {
+            type: "session.step.ended",
+            data: {
+              sessionID: "ses_test",
+              tokens: { input: 1000, output: 10, reasoning: 0, cache: { read: 227000, write: 0 } },
+            },
+          })
+          yield* yieldUntil(() => Effect.sync(() => fake.notices.length === 0))
+          yield* TestClock.adjust("30 minutes")
+          yield* (fake.hooks["model.request"]!(EVENT) as Effect.Effect<void>)
+          yield* yieldUntil(() => Effect.sync(() => fake.notices.length > 0))
+          expect(fake.notices).toEqual([{ sessionID: "ses_test", reason: "cache-risk" }])
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    )
+  })
+
+  test("realigns the sequence after a request with no step", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<unknown>()
+          const steps = yield* Queue.unbounded<unknown>()
+          const fake = makeHost(queue, steps)
+          fake.store.set("catalog", {
+            at: Date.now(),
+            rules: [
+              {
+                ...RULE,
+                multipliers: [{ when: { utc_hours: { gte: "02:00", lt: "04:00" } }, factor: 2 }],
+              },
+            ],
+          })
+          yield* Plugin.effect(fake.host as never)
+          const hook = fake.hooks["model.request"]!
+          yield* TestClock.adjust("90 minutes")
+          yield* (hook(EVENT) as Effect.Effect<void>)
+          yield* TestClock.adjust("1 minute")
+          yield* (hook(EVENT) as Effect.Effect<void>)
+          yield* TestClock.adjust("1 minute")
+          yield* (hook(EVENT) as Effect.Effect<void>)
+          yield* Queue.offer(steps, {
+            type: "session.step.ended",
+            data: {
+              sessionID: "ses_test",
+              tokens: { input: 1000, output: 10, reasoning: 0, cache: { read: 227000, write: 0 } },
+            },
+          })
+          yield* yieldUntil(() => Effect.sync(() => [...fake.store.keys()].some((key) => key.startsWith("curve:"))))
+          yield* TestClock.adjust("28 minutes")
+          yield* (hook(EVENT) as Effect.Effect<void>)
+          yield* yieldUntil(() => Effect.sync(() => fake.notices.length > 0))
+          expect(fake.notices).toEqual([{ sessionID: "ses_test", reason: "cache-risk" }])
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    )
+  })
+
+  test("ignores a late step from before a compaction", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<unknown>()
+          const steps = yield* Queue.unbounded<unknown>()
+          const fake = makeHost(queue, steps)
+          fake.store.set("catalog", {
+            at: Date.now(),
+            rules: [
+              {
+                ...RULE,
+                multipliers: [{ when: { utc_hours: { gte: "02:00", lt: "04:00" } }, factor: 2 }],
+              },
+            ],
+          })
+          yield* Plugin.effect(fake.host as never)
+          yield* TestClock.adjust("90 minutes")
+          yield* (fake.hooks["model.request"]!(EVENT) as Effect.Effect<void>)
+          yield* Queue.offer(steps, {
+            type: "session.step.ended",
+            data: {
+              sessionID: "ses_test",
+              tokens: { input: 1000, output: 10, reasoning: 0, cache: { read: 227000, write: 0 } },
+            },
+          })
+          yield* Queue.offer(steps, {
+            type: "session.compaction.started",
+            data: { sessionID: "ses_test" },
+          })
+          yield* Queue.offer(steps, {
+            type: "session.step.ended",
+            data: {
+              sessionID: "ses_test",
+              tokens: { input: 1000, output: 10, reasoning: 0, cache: { read: 227000, write: 0 } },
+            },
+          })
+          for (let index = 0; index < 8; index++) yield* Effect.yieldNow
+          yield* TestClock.adjust("30 minutes")
+          const fiber = yield* Effect.forkChild(fake.hooks["model.request"]!(EVENT) as Effect.Effect<void>)
+          yield* TestClock.adjust("2 hours")
+          yield* Fiber.join(fiber)
+          expect(fake.notices).toHaveLength(0)
+          expect(fake.emitted.some((value) => Array.isArray((value as { pauses?: unknown[] }).pauses) && (value as { pauses: unknown[] }).pauses.length > 0)).toBe(true)
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    )
+  })
+
+  test("anchors the learned gap at the resumed send time", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<unknown>()
+          const steps = yield* Queue.unbounded<unknown>()
+          const fake = makeHost(queue, steps)
+          fake.store.set("catalog", {
+            at: Date.now(),
+            rules: [
+              {
+                ...RULE,
+                multipliers: [{ when: { utc_hours: { gte: "02:00", lt: "02:05" } }, factor: 2 }],
+              },
+            ],
+          })
+          yield* Plugin.effect(fake.host as never)
+          yield* TestClock.adjust("90 minutes")
+          yield* (fake.hooks["model.request"]!(EVENT) as Effect.Effect<void>)
+          yield* TestClock.adjust("30 minutes")
+          const fiber = yield* Effect.forkChild(fake.hooks["model.request"]!(EVENT) as Effect.Effect<void>)
+          yield* TestClock.adjust("5 minutes")
+          yield* Fiber.join(fiber)
+          yield* Queue.offer(steps, {
+            type: "session.step.ended",
+            data: {
+              sessionID: "ses_test",
+              tokens: { input: 1000, output: 10, reasoning: 0, cache: { read: 227000, write: 0 } },
+            },
+          })
+          yield* yieldUntil(() => Effect.sync(() => fake.store.has("curve:p/m")))
+          const curve = readCurve(fake.store.get("curve:p/m"))
+          expect(curve?.bins[4]?.samples).toBeGreaterThan(0)
+          expect(curve?.bins[3]?.samples ?? 0).toBe(0)
         }),
       ).pipe(Effect.provide(TestClock.layer())),
     )

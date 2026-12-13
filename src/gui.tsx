@@ -1,7 +1,7 @@
 import { ComposerPill, Command, Plugin } from "@opencode/plugin/gui"
 import { createStore, reconcile } from "solid-js/store"
-import { pauseToast } from "./copy.js"
-import { parseSnapshot, parseToggleResult, PeakPauseRpc, type PauseView, type Snapshot } from "./rpc.js"
+import { cacheSkipMessage, pauseToast } from "./copy.js"
+import { parseNotice, parseSnapshot, parseToggleResult, PeakPauseRpc, type PauseView, type Snapshot } from "./rpc.js"
 
 export default Plugin.define({
   i18n: {
@@ -71,6 +71,15 @@ export default Plugin.define({
       if (snapshot) apply(snapshot, true)
     })
 
+    const unsubscribeNotice = client().events.on("notice", (event) => {
+      if (!parseNotice(event.data)) return
+      ctx.toast.show({
+        title: ctx.t("title"),
+        description: cacheSkipMessage,
+        duration: 6_000,
+      })
+    })
+
     const removePill = ctx.add(ComposerPill, {
       id: "pause",
       show: (input) => {
@@ -99,6 +108,7 @@ export default Plugin.define({
 
     return () => {
       unsubscribe()
+      unsubscribeNotice()
       removePill()
       removeCommand()
     }

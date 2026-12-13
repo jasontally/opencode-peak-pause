@@ -1,8 +1,8 @@
 # Cache-aware pause design
 
-Status: proposed for 0.3.0. Architect reviews: **approve with findings**.
+Status: implemented in 0.3.0. Architect reviews: **approve with findings**.
 Review 11 covers exact `session.step.ended` usage; review 12 covers the phase
-plan and the Phase 1 checklist.
+plan; review 13 covers the implementation. No blocker or high finding is open.
 
 ## Problem
 
@@ -169,9 +169,10 @@ generation          increment on compaction or model switch
 Use sequence counts, not two wall clocks:
 
 - At the gate, before incrementing for the current request: if
-  `stepSeq < requestSeq`, the previous request has no step. Send now. Then
-  increment `requestSeq`, store the start time, the model, and
-  `requestGeneration = generation`.
+  `stepSeq < requestSeq`, the previous request has no step. Send now. Then set
+  `stepSeq = requestSeq` so a cancelled or interrupted request cannot stall the
+  counters permanently. Then increment `requestSeq`, store the start time, the
+  model, and `requestGeneration = generation`.
 - On each `session.step.ended`: if `requestGeneration === generation`,
   `stepSeq += 1`, then update prompt and cache rate. Otherwise ignore the late
   step.
@@ -190,6 +191,7 @@ migration that Phase 2 does not need.
 - Tokens but no state (plugin restart): send now.
 - Compaction: increment the generation and clear the step state.
 - Model switch: increment the generation; state is per model.
+- Interruption: clear the session step state so the next request sends now.
 - Prefix change: not visible. `lastStepCacheRate < 0.10` marks cold.
 - Override: `/peak` sends now and clears the deferral.
 - A host without `session.step.ended`: send now.

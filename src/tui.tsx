@@ -1,9 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 import { Plugin } from "@opencode/plugin/tui"
-import { pauseFooter, pauseToast } from "./copy.js"
+import { cacheSkipMessage, pauseFooter, pauseToast } from "./copy.js"
 import { PLUGIN_ID } from "./id.js"
 import { createSignal } from "solid-js"
-import { parseSnapshot, parseToggleResult, PeakPauseRpc, type PauseView, type Snapshot } from "./rpc.js"
+import { parseNotice, parseSnapshot, parseToggleResult, PeakPauseRpc, type PauseView, type Snapshot } from "./rpc.js"
 
 export default Plugin.define({
   id: PLUGIN_ID,
@@ -44,6 +44,18 @@ export default Plugin.define({
     const unsubscribe = client.events.on("changed", (event) => {
       const snapshot = parseSnapshot(event.data)
       if (snapshot) apply(snapshot, true)
+    })
+
+    const unsubscribeNotice = client.events.on("notice", (event) => {
+      const notice = parseNotice(event.data)
+      if (!notice) return
+      context.ui.toast.show({
+        title: "Peak Pause",
+        message: cacheSkipMessage,
+        variant: "info",
+        duration: 6_000,
+        sessionID: notice.sessionID,
+      })
     })
 
     const unregister = context.ui.slot({
@@ -89,6 +101,7 @@ export default Plugin.define({
 
     return () => {
       unsubscribe()
+      unsubscribeNotice()
       unregister()
     }
   },

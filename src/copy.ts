@@ -17,3 +17,6 @@ export function pauseToast(pause: PauseView, timeZone?: string): string {
 export function pauseFooter(pause: PauseView, timeZone?: string): string {
   return `Peak Pause until ${formatUntil(pause.until, timeZone)} · /peak`
 }
+
+/** One notice per peak window when the cost gate sends now to keep the cache. */
+export const cacheSkipMessage = "Sent now to keep the prompt cache."

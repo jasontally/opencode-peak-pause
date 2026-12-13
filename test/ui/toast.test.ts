@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import Plugin from "../../src/tui"
-import { pauseToast } from "../../src/copy.js"
+import { cacheSkipMessage, pauseToast } from "../../src/copy.js"
 import { pause, snapshot } from "../fixtures/pause.js"
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -8,7 +8,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 function makeContext() {
   const toasts: Array<Record<string, unknown>> = []
   const toggles: Array<Record<string, unknown>> = []
-  let changed: ((event: { data: unknown }) => void) | undefined
+  const handlers: Record<string, (event: { data: unknown }) => void> = {}
   let commands: Array<{ run: () => Promise<void> }> = []
   let unsubscribed = false
   let slotOff = false
@@ -20,8 +20,8 @@ function makeContext() {
       return { message: "Resumed this session.", enabled: true, pauses: [] }
     },
     events: {
-      on: (_name: string, handler: (event: { data: unknown }) => void) => {
-        changed = handler
+      on: (name: string, handler: (event: { data: unknown }) => void) => {
+        handlers[name] = handler
         return () => {
           unsubscribed = true
         }
@@ -51,7 +51,7 @@ function makeContext() {
     toasts,
     toggles,
     commands: () => commands,
-    emit: (data: unknown) => changed?.({ data }),
+    emit: (name: string, data: unknown) => handlers[name]?.({ data }),
     unsubscribed: () => unsubscribed,
     slotOff: () => slotOff,
   }
@@ -64,7 +64,7 @@ describe("Peak Pause TUI", () => {
     await flush()
 
     expect(fake.toasts).toHaveLength(0)
-    fake.emit(snapshot)
+    fake.emit("changed", snapshot)
     expect(fake.toasts).toHaveLength(1)
     expect(fake.toasts[0]).toEqual({
       title: "Peak Pause",
@@ -74,11 +74,11 @@ describe("Peak Pause TUI", () => {
       sessionID: pause.sessionID,
     })
 
-    fake.emit(snapshot)
+    fake.emit("changed", snapshot)
     expect(fake.toasts).toHaveLength(1)
 
-    fake.emit({ enabled: true, pauses: [] })
-    fake.emit(snapshot)
+    fake.emit("changed", { enabled: true, pauses: [] })
+    fake.emit("changed", snapshot)
     expect(fake.toasts).toHaveLength(2)
 
     if (typeof off === "function") off()
@@ -97,6 +97,24 @@ describe("Peak Pause TUI", () => {
       message: "Resumed this session.",
       variant: "success",
       duration: 8_000,
+    })
+
+    if (typeof off === "function") off()
+  })
+
+  test("shows a one-time cache-skip notice", async () => {
+    const fake = makeContext()
+    const off = Plugin.setup(fake.context as never)
+    await flush()
+
+    fake.emit("notice", { sessionID: pause.sessionID, reason: "cache-risk" })
+
+    expect(fake.toasts.at(-1)).toEqual({
+      title: "Peak Pause",
+      message: cacheSkipMessage,
+      variant: "info",
+      duration: 6_000,
+      sessionID: pause.sessionID,
     })
 
     if (typeof off === "function") off()

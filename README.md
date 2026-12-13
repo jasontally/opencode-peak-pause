@@ -7,22 +7,24 @@
 An OpenCode V2 plugin that parks model requests while a provider charges
 peak-hour prices, then continues automatically at off-peak prices.
 
-It reads [models.dev](https://models.dev) only. There is no configuration file,
-no holiday calendar, and no schedule to maintain. See
-[`docs/research-models-dev.md`](docs/research-models-dev.md).
+It reads [models.dev](https://models.dev) and the model's list prices. It pauses
+only when the expected saving is larger than the cost of losing the prompt
+cache. The default mode is `balanced`; `always` keeps the unconditional pause.
+See [`docs/design-cache-aware-pause.md`](docs/design-cache-aware-pause.md).
 
 ## Behavior
 
 1. Before each primary model request, Peak Pause reads the model's
    `cost.multipliers` from the models.dev v2 catalog.
-2. If a surcharge applies (`factor > 1`), it parks the request. The request is
-   not sent and no provider timeout starts. At off-peak, the same request
-   continues.
-3. A request already in flight is never interrupted. The pause applies at the
-   next request boundary. There is no cache check, no drain, and no delay after
-   the peak window starts.
-4. A request parked when the plugin stops is resumed after restart with a
-   synthetic continuation at the tail of the session.
+2. On a surcharge, it compares the peak cost with the paused cost. It uses the
+   exact usage of the previous step, the list prices, and a cache survival
+   estimate.
+3. If pausing is cheaper, it parks the request. The request is not sent and no
+   provider timeout starts. At off-peak, the same request continues.
+4. If sending now is cheaper, it sends now and shows a one-time "sent now to
+   keep the prompt cache" notice. This is the common case on a warm session.
+5. A request already in flight is never interrupted. A request parked when the
+   plugin stops is resumed after restart with a synthetic continuation.
 
 ## Command
 
@@ -91,10 +93,41 @@ For a mirror or a test, set the `catalogUrl` option:
 The override uses its own cache entry, so it cannot read rules cached from the
 default catalog.
 
+## Modes
+
+Set `mode` in the plugin options:
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "opencode-peak-pause",
+      "options": { "mode": "balanced" }
+    }
+  ]
+}
+```
+
+| Mode | Behavior |
+| --- | --- |
+| `balanced` (default) | Pause only when the expected saving exceeds the cache risk |
+| `always` | Pause every primary request during a surcharge (0.2.x behavior) |
+| `off` | Never pause |
+
+The cache survival estimate uses the provider TTL when the model sets one. For
+DeepSeek it uses a measured prior, then learns from this machine's own completed
+steps. A pause that would lose a warm cache is skipped.
+
 ## Limits
 
 - models.dev has time-of-day pricing for only about 90 provider-model entries
   across 25 to 30 providers. Every other model never pauses.
+- Cache survival is an estimate. A new session or an unknown model uses a
+  conservative prior. The learned curve needs 50 samples per gap bin.
+- Peak Pause never sends a keepalive request. A long peak window can still make
+  a warm cache expire; the gate then treats it as cold.
+- The skip notice is TUI/desktop only. Mobile shows the title only when a pause
+  actually starts.
 - A condition Peak Pause cannot evaluate, such as a Chinese statutory holiday,
   is never treated as peak. That fails open: no pause on a day the provider may
   be cheaper.
@@ -103,8 +136,8 @@ default catalog.
 - A request already streaming is never interrupted.
 - Recovery assumes the session still exists. A deleted session drops its stored
   state.
-- The 15-second toasts are TUI/desktop only. Mobile uses the title marker and
-  the `/peak` command.
+- The pause toast and skip notice are TUI/desktop only. Mobile uses the title
+  marker and the `/peak` command.
 
 ## Standards
 
@@ -114,7 +147,7 @@ The server part follows the core plugin standards. Deviations:
   `internal.ts` list.
 - `B2`: the ID is `jasontally.model.peak-pause`, not `opencode.*`, until it
   moves into core. The ID is stable API; the move adds an alias.
-- `F1` does not apply: the plugin reads no config by design.
+- `F1` does not apply: the only option is `mode`; no config file.
 - `L2` does not apply: the core `PluginTestLayer` and `PluginHost.make` fixtures
   are not published.
 - The GUI part is experimental and ships as a prebuilt CommonJS bundle.

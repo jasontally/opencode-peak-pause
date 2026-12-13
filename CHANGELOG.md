@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- Add the `balanced` cache-aware cost gate. Pause only when the expected peak
+  saving exceeds the cache risk. `always` keeps the 0.2.x behavior; `off`
+  disables pauses.
+- Use exact `session.step.ended` usage instead of cumulative counters.
+- Add a skip notice when a warm request is sent now.
+- Learn a per-model cache survival curve from completed steps.
+
 ## 0.2.2
 
 - Add a `catalogUrl` plugin option for a mirror or a test catalog. It uses its

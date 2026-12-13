@@ -3,8 +3,10 @@ import type { RpcRegistration } from "@opencode/plugin/effect/rpc"
 import { Session } from "@opencode/schema/session"
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, FiberMap, Option, Result, Schema, Semaphore, Stream } from "effect"
 import { catalogSource, CATALOG_URL, fetchRules } from "./catalog.js"
+import { defaultProfile, priceAt, PRIOR_BINS, type CostEntry } from "./cache.js"
+import { curveProfile, emptyCurve, observe, readCurve, type Curve } from "./curve.js"
 import { PLUGIN_ID } from "./id.js"
-import { decide } from "./policy.js"
+import { decide, type Mode } from "./policy.js"
 import { nextOffPeak, read, Rule } from "./peak.js"
 import { PeakPauseRpc, type PauseView, type Snapshot } from "./rpc.js"
 import { pauseTitle, stripPauseTitle } from "./title.js"
@@ -22,6 +24,19 @@ import {
 
 type Emitter = RpcRegistration<typeof PeakPauseRpc>
 
+interface LiveState {
+  lastPrimaryAt?: number
+  lastPrimaryModel?: string
+  lastStepPrompt?: number
+  lastStepCacheRate?: number
+  requestSeq: number
+  stepSeq: number
+  requestGeneration: number
+  generation: number
+  pendingGap?: number
+  cold: boolean
+}
+
 const CATALOG_KEY = "catalog"
 const catalogKey = (source: string) => (source === CATALOG_URL ? CATALOG_KEY : `catalog:${source}`)
 const CATALOG_TTL_MS = 24 * 60 * 60 * 1000
@@ -30,6 +45,8 @@ const RETRY_MS = 5 * 60 * 1000
 const POLL_MS = 5 * 60 * 1000
 const RECOVERY_LIMIT_MS = 8 * 24 * 60 * 60 * 1000
 const SESSION_RETRY_MS = 30_000
+const CURVE_PREFIX = "curve:"
+const NOTICE_REASON = "cache-risk"
 
 const CatalogCache = Schema.Struct({ at: Schema.Number, rules: Schema.Array(Rule) })
 const decodeCatalogCache = Schema.decodeUnknownOption(CatalogCache)
@@ -59,6 +76,7 @@ export const Plugin = define({
   effect: Effect.fn("PeakPausePlugin")(function* (ctx) {
     const source = catalogSource(ctx.options)
     const sourceKey = catalogKey(source)
+    const mode = parseMode(ctx.options.mode)
     let settings: Settings = readSettings(undefined)
     let rules: readonly Rule[] = []
     let fetchedAt = 0
@@ -69,6 +87,9 @@ export const Plugin = define({
     const pauses = new Map<string, PauseView>()
     const fibers = yield* FiberMap.make<string>()
     const titleLock = yield* Semaphore.make(1)
+    const stepStates = new Map<string, LiveState>()
+    const curves = new Map<string, Curve>()
+    const noticeKeys = new Set<string>()
 
     const sessionKey = (sessionID: string) => SESSION_PREFIX + sessionID
     const userAgent = `opencode/${ctx.app.channel}/${ctx.app.version}/${ctx.app.name}`
@@ -92,6 +113,83 @@ export const Plugin = define({
 
     const findRule = (providerID: string, modelID: string) =>
       rules.find((rule) => rule.providerID === providerID && rule.modelID === modelID)
+
+    const liveState = (sessionID: string): LiveState => {
+      const current = stepStates.get(sessionID)
+      if (current) return current
+      const next: LiveState = {
+        requestSeq: 0,
+        stepSeq: 0,
+        requestGeneration: 0,
+        generation: 0,
+        cold: false,
+      }
+      stepStates.set(sessionID, next)
+      return next
+    }
+
+    const resetLive = (state: LiveState) => {
+      state.generation += 1
+      state.requestSeq = 0
+      state.stepSeq = 0
+      state.lastPrimaryAt = undefined
+      state.lastPrimaryModel = undefined
+      state.lastStepPrompt = undefined
+      state.lastStepCacheRate = undefined
+      state.pendingGap = undefined
+      state.cold = true
+    }
+
+    const curveKey = (model: string) => CURVE_PREFIX + model
+
+    const loadCurve = Effect.fn("PeakPausePlugin.loadCurve")(function* (model: string, now: number) {
+      const cached = curves.get(model)
+      if (cached) return cached
+      const raw = yield* ctx.storage.get(curveKey(model))
+      const stored = readCurve(raw)
+      if (raw !== undefined && (stored === undefined || stored.bins.length !== PRIOR_BINS.length)) {
+        yield* Effect.logWarning("discarding a corrupt Peak Pause cache curve", { model })
+      }
+      const curve =
+        stored !== undefined && stored.bins.length === PRIOR_BINS.length ? stored : emptyCurve(now)
+      curves.set(model, curve)
+      return curve
+    })
+
+    const modelEntry = Effect.fn("PeakPausePlugin.modelEntry")(function* (providerID: string, modelID: string) {
+      const listed = yield* ctx.model.list().pipe(Effect.option)
+      if (Option.isNone(listed)) return undefined
+      return listed.value.data.find((entry) => entry.providerID === providerID && entry.modelID === modelID)
+    })
+
+    const profileFor = Effect.fn("PeakPausePlugin.profileFor")(function* (
+      providerID: string,
+      modelID: string,
+      ttl: unknown,
+      now: number,
+    ) {
+      const fallback = defaultProfile({ providerID, modelID, ttl })
+      if (fallback.source === "ttl") return fallback
+      const model = `${providerID}/${modelID}`
+      const curve = yield* loadCurve(model, now)
+      return curve.bins.some((bin) => bin.samples >= 50) ? curveProfile(curve, now, fallback.bounds) : fallback
+    })
+
+    const notifyCacheSkip = Effect.fn("PeakPausePlugin.notifyCacheSkip")(function* (
+      sessionID: string,
+      rule: Rule,
+      now: number,
+    ) {
+      const until = nextOffPeak(rule, new Date(now))?.getTime()
+      if (until === undefined) return
+      const key = `${sessionID}:${until}`
+      if (noticeKeys.has(key)) return
+      noticeKeys.add(key)
+      if (!publish) return
+      yield* publish.events
+        .emit("notice", { sessionID, reason: NOTICE_REASON })
+        .pipe(Effect.catchCause(warning("failed to publish a Peak Pause notice")))
+    })
 
     const snapshot = (now: number): Snapshot => ({
       enabled: settings.enabled,
@@ -292,23 +390,67 @@ export const Plugin = define({
     }) {
       if (!settings.enabled) return
       if (event.kind !== "primary") return
+      const now = yield* Clock.currentTimeMillis
+      const label = `${event.model.providerID}/${event.model.id}`
       const state = yield* readState(event.sessionID)
+      const session = yield* ctx.session
+        .get({ sessionID: Session.ID.make(event.sessionID) })
+        .pipe(Effect.result)
+      const sessionUnknown = Result.isFailure(session)
+      const tokens = Result.isSuccess(session) ? session.success.tokens : undefined
+      const hasTokens =
+        tokens !== undefined &&
+        tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write > 0
+      const live = liveState(event.sessionID)
+      const switched = live.lastPrimaryModel !== undefined && live.lastPrimaryModel !== label
+      if (switched) resetLive(live)
+      const stale = live.stepSeq < live.requestSeq
+      const hasStep = live.lastStepPrompt !== undefined
+      const fresh = (switched || live.cold) ? true : hasStep ? !stale : !hasTokens
+      // A request with no step event (cancel, interruption) must not push the
+      // counters permanently apart. Realign before starting this request.
+      if (stale) live.stepSeq = live.requestSeq
+      const previousAt = live.lastPrimaryAt
+      const previousPrompt = live.lastStepPrompt
+      live.cold = false
+      live.lastPrimaryModel = label
+      live.requestSeq += 1
+      live.requestGeneration = live.generation
+
       const rule = findRule(event.model.providerID, event.model.id)
+      const model = yield* modelEntry(event.model.providerID, event.model.id)
+      const profile = model
+        ? yield* profileFor(event.model.providerID, event.model.id, model.settings?.cache?.ttl, now)
+        : undefined
       const decision = decide({
+        mode,
         enabled: settings.enabled,
         overrideUntil: state.overrideUntil,
         rule,
-        now: yield* Clock.currentTimeMillis,
+        now,
+        cost: model?.cost as readonly CostEntry[] | undefined,
+        profile,
+        state: { lastPrimaryAt: previousAt, lastStepPrompt: previousPrompt },
+        fresh,
+        sessionUnknown,
       })
       if (decision.action === "allow") {
+        live.lastPrimaryAt = now
+        live.pendingGap = previousAt === undefined ? undefined : now - previousAt
         if (state.deferral !== undefined) {
           yield* writeState(event.sessionID, { ...state, deferral: undefined })
           yield* setPaused(event.sessionID, undefined)
           yield* emit()
         }
+        if (decision.reason === NOTICE_REASON && rule && mode === "balanced") {
+          yield* notifyCacheSkip(event.sessionID, rule, now)
+        }
         return
       }
-      return yield* hold(event, decision)
+      yield* hold(event, decision)
+      const resumed = yield* Clock.currentTimeMillis
+      live.lastPrimaryAt = resumed
+      live.pendingGap = previousAt === undefined ? undefined : resumed - previousAt
     })
 
     const recover = Effect.fn("PeakPausePlugin.recover")(function* (sessionID: string, deferral: Deferral) {
@@ -441,6 +583,56 @@ export const Plugin = define({
 
     yield* ctx.event
       .subscribe({
+        types: [
+          "session.step.ended",
+          "session.step.failed",
+          "session.compaction.started",
+          "session.compaction.ended",
+        ],
+      })
+      .pipe(
+        Stream.runForEach((event) =>
+          Effect.gen(function* () {
+            const sessionID = event.data.sessionID
+            const live = liveState(sessionID)
+            if (event.type === "session.step.failed") {
+              if (live.requestGeneration === live.generation) {
+                live.stepSeq += 1
+                live.lastStepPrompt = undefined
+                live.lastStepCacheRate = undefined
+                live.pendingGap = undefined
+              }
+              return
+            }
+            if (event.type !== "session.step.ended") {
+              resetLive(live)
+              return
+            }
+            if (live.requestGeneration !== live.generation) return
+            const tokens = event.data.tokens
+            const prompt = tokens.input + tokens.cache.read + tokens.cache.write
+            live.stepSeq += 1
+            live.lastStepPrompt = prompt
+            live.lastStepCacheRate = prompt > 0 ? tokens.cache.read / prompt : 0
+            const model = live.lastPrimaryModel
+            const gap = live.pendingGap
+            live.pendingGap = undefined
+            if (model !== undefined && gap !== undefined && prompt > 0) {
+              const now = yield* Clock.currentTimeMillis
+              const curve = yield* loadCurve(model, now)
+              const next = observe(curve, gap, live.lastStepCacheRate >= 0.1, now)
+              curves.set(model, next)
+              yield* ctx.storage
+                .set(curveKey(model), next)
+                .pipe(Effect.catchCause(warning("failed to store a Peak Pause cache curve")))
+            }
+          }).pipe(Effect.catchCause(warning("Peak Pause step handling failed"))),
+        ),
+        Effect.forkScoped({ startImmediately: true }),
+      )
+
+    yield* ctx.event
+      .subscribe({
         types: ["session.deleted", "session.execution.interrupted"],
       })
       .pipe(
@@ -451,6 +643,8 @@ export const Plugin = define({
               yield* release(event.data.sessionID)
               waiters.delete(event.data.sessionID)
               pauses.delete(event.data.sessionID)
+              stepStates.delete(event.data.sessionID)
+              for (const key of noticeKeys) if (key.startsWith(`${event.data.sessionID}:`)) noticeKeys.delete(key)
               yield* ctx.storage.remove(sessionKey(event.data.sessionID))
               yield* emit()
               return
@@ -465,6 +659,8 @@ export const Plugin = define({
             yield* stopFiber(event.data.sessionID)
             yield* release(event.data.sessionID)
             waiters.delete(event.data.sessionID)
+            stepStates.delete(event.data.sessionID)
+            for (const key of noticeKeys) if (key.startsWith(`${event.data.sessionID}:`)) noticeKeys.delete(key)
             yield* setPaused(event.data.sessionID, undefined)
             const state = yield* readState(event.data.sessionID)
             yield* writeState(event.data.sessionID, { ...state, deferral: undefined })
@@ -549,6 +745,10 @@ export const Plugin = define({
     )
   }),
 })
+
+function parseMode(value: unknown): Mode {
+  return value === "always" || value === "off" ? value : "balanced"
+}
 
 function readSessionID(input: unknown): string | undefined {
   if (typeof input !== "object" || input === null) return undefined

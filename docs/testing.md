@@ -12,6 +12,9 @@ same helpers from `src/copy.ts` and `src/title.ts`.
 | GUI wiring | `test/gui/toast.test.ts` | toast text and Resume action, composer pill, command, unload |
 | Real TUI | external `opencode-drive` harness | toast and footer appear in a launched OpenCode TUI |
 | Mobile | `test/mobile/title.mobile.ts` | title marker and original title at 390 px |
+| Gate | `test/cache.test.ts`, `test/policy.test.ts` | survival, prices, tiers, path factors, warm/cold, modes, fallbacks |
+| Learned curve | `test/curve.test.ts` | sample floor, decay, learned bounds |
+| Step state | `test/plugin.test.ts` | warm long send, cache notice, failed step |
 | Failure | plugin tests | setup failure, deletion, interruption, unload restore |
 
 Commands:
@@ -26,6 +29,8 @@ in the OpenCode app e2e suite, which can load a fixture session and inspect the
 real header. The contract fixture keeps the surfaces from drifting.
 
 The Drive harness loads the plugin from a local checkout, points `catalogUrl` at
-a local catalog, and waits for the pause toast and footer. It needs
+a local catalog, and waits for the pause toast and footer. The Drive scripts are
+smoke checks: they exit non-zero on a missing indicator or settlement failure,
+but they print no assertion summary. It needs
 `opencode-drive` and `effect@4.0.1` in its own tool package; do not add Drive to
 the plugin dependencies.
