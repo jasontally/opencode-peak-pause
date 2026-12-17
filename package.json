@@ -24,9 +24,9 @@
     "test:mobile": "playwright test --config=playwright.mobile.config.ts"
   },
   "dependencies": {
-    "@opencode/plugin": "2.6.0",
+    "@opencode/plugin": "2.6.1",
     "effect": "4.1.0",
-    "@opencode/schema": "2.6.0"
+    "@opencode/schema": "2.6.1"
   },
   "devDependencies": {
     "@opentui/core": "0.9.9",

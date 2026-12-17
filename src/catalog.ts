@@ -11,7 +11,13 @@ export const CATALOG_URL = "https://models.dev/experimental/v2.0/api.json?type=c
  */
 export function catalogSource(options: Readonly<Record<string, unknown>>): string {
   const value = typeof options.catalogUrl === "string" ? options.catalogUrl.trim() : ""
-  return value.length > 0 ? value : CATALOG_URL
+  if (value.length === 0) return CATALOG_URL
+  try {
+    const url = new URL(value)
+    return url.protocol === "http:" || url.protocol === "https:" ? value : CATALOG_URL
+  } catch {
+    return CATALOG_URL
+  }
 }
 
 /** The v2 catalog is about 12 MB. This cap leaves room without accepting an unbounded body. */

@@ -119,6 +119,9 @@ describe("catalogSource", () => {
     expect(catalogSource({ catalogUrl: "" })).toBe(CATALOG_URL)
     expect(catalogSource({ catalogUrl: 1 })).toBe(CATALOG_URL)
     expect(catalogSource({ catalogUrl: "   " })).toBe(CATALOG_URL)
+    expect(catalogSource({ catalogUrl: "file:///etc/passwd" })).toBe(CATALOG_URL)
+    expect(catalogSource({ catalogUrl: "ftp://example.test/catalog.json" })).toBe(CATALOG_URL)
+    expect(catalogSource({ catalogUrl: "not a url" })).toBe(CATALOG_URL)
     expect(catalogSource({ catalogUrl: "http://127.0.0.1:8080/catalog.json" })).toBe(
       "http://127.0.0.1:8080/catalog.json",
     )

@@ -6,8 +6,10 @@
   `./gui-experimental` exports `gui/plugin.toml`, and the window code is plain
   CommonJS in `gui/init.js`. The legacy prebuilt Electron CJS bundle is no
   longer supported by OpenCode 2.6.0.
-- Update `@opencode/plugin` and `@opencode/schema` to 2.6.0 and require
-  OpenCode `>=2.6.0 <3`.
+- Update `@opencode/plugin` and `@opencode/schema` to 2.6.1 and require
+  OpenCode `>=2.6.0 <3`. Verified on OpenCode 2.6.1 TUI and Rune Desktop.
+- Reject `catalogUrl` values that are not `http:` or `https:` and keep the
+  default catalog.
 - Keep server, RPC, TUI, `/peak`, pause indicator, and cache gate behavior.
 - Use Psychoscript `I18n.Date` for toast times instead of `Intl`; scope GUI RPC
   calls to the session or window workspace directory; write and restore the

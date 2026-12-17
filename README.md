@@ -155,11 +155,13 @@ The server part follows the core plugin standards. Deviations:
   `internal.ts` list.
 - `B2`: the ID is `jasontally.model.peak-pause`, not `opencode.*`, until it
   moves into core. The ID is stable API; the move adds an alias.
-- `F1` does not apply: the only option is `mode`; no config file.
+- `F1` does not apply: the plugin options (`mode`, `catalogUrl`) come from
+  `ctx.options`; there is no config file.
 - `L2` does not apply: the core `PluginTestLayer` and `PluginHost.make` fixtures
   are not published.
 - The GUI part is experimental Psychoscript JavaScript in `gui/` with a
-  `plugin.toml` manifest. It requires OpenCode 2.6.0 or later.
+  `plugin.toml` manifest. It runs outside the core server-plugin contract and
+  requires OpenCode 2.6.0 or later.
 
 ## Develop
 
