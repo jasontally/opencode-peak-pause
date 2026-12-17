@@ -19,7 +19,7 @@ type EventHandler = (event: { type: string; data: unknown }) => void
 function makeContext() {
   const toasts: Toast[] = []
   const commands: Array<Record<string, any>> = []
-  const rpcCalls: Array<{ rpcId: string; method: string; input: unknown }> = []
+  const rpcCalls: Array<{ rpcId: string; method: string; input: unknown; options?: unknown }> = []
   const handlers: EventHandler[] = []
   const prefixes: string[] = []
   let pill: Record<string, any> | undefined
@@ -32,8 +32,8 @@ function makeContext() {
 
   const services: Record<string, unknown> = {
     Server: {
-      RpcAsync: async (rpcId: string, method: string, input: unknown) => {
-        rpcCalls.push({ rpcId, method, input })
+      RpcAsync: async (rpcId: string, method: string, input: unknown, options?: unknown) => {
+        rpcCalls.push({ rpcId, method, input, ...(options === undefined ? {} : { options }) })
         if (method === "status" && statusGate) await statusGate
         if (method === "toggle") {
           if (toggleError) {
@@ -53,9 +53,16 @@ function makeContext() {
         }
       },
     },
-    Sessions: { Routed: () => routed },
+    Sessions: {
+      Routed: () => routed,
+      Get: (sessionID: string) => (sessionID === pause.sessionID ? { id: sessionID, directory: "/project" } : null),
+    },
+    Composer: { Directory: () => "/project" },
     Toast: { Show: (toast: Toast) => toasts.push(toast) },
-    I18n: { T: (key: string) => en[key] ?? key },
+    I18n: {
+      T: (key: string) => en[key] ?? key,
+      Date: (_ms: number, style: string) => (style === "time" ? "4:00 AM" : "UTC"),
+    },
   }
 
   const context = {
@@ -114,19 +121,15 @@ function setup(holdStatus = false) {
 
 const CHANGED = `rpc.${RPC_ID}.changed`
 const NOTICE = `rpc.${RPC_ID}.notice`
-const pauseToast = (p: typeof pause) => {
-  const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", timeZoneName: "short" }).format(
-    new Date(p.until),
-  )
-  return `Peak pricing for ${p.model}. Paused until ${time}. Run /peak to resume this session.`
-}
+const pauseToast = (p: typeof pause) =>
+  `Peak pricing for ${p.model}. Paused until 4:00 AM UTC. Run /peak to resume this session.`
 
 describe("Peak Pause desktop GUI", () => {
   test("subscribes to the server RPC event stream and fetches initial status", async () => {
     const fake = setup()
     await flush()
     expect(fake.prefixes).toEqual([`rpc.${RPC_ID}.`])
-    expect(fake.rpcCalls).toEqual([{ rpcId: RPC_ID, method: "status", input: {} }])
+    expect(fake.rpcCalls).toEqual([{ rpcId: RPC_ID, method: "status", input: {}, options: { directory: "/project" } }])
   })
 
   test("announces a pause with a Resume action", async () => {
@@ -144,7 +147,12 @@ describe("Peak Pause desktop GUI", () => {
 
     toast.actions![0]!.run()
     await flush()
-    expect(fake.rpcCalls.at(-1)).toEqual({ rpcId: RPC_ID, method: "toggle", input: { sessionID: pause.sessionID } })
+    expect(fake.rpcCalls.at(-1)).toEqual({
+      rpcId: RPC_ID,
+      method: "toggle",
+      input: { sessionID: pause.sessionID },
+      options: { directory: "/project" },
+    })
     expect(fake.toasts.at(-1)).toMatchObject({ description: "Resumed this session.", variant: "success", duration: 8 })
   })
 
@@ -160,7 +168,12 @@ describe("Peak Pause desktop GUI", () => {
 
     pill.run({ sessionId: pause.sessionID, directory: "/tmp" })
     await flush()
-    expect(fake.rpcCalls.at(-1)).toEqual({ rpcId: RPC_ID, method: "toggle", input: { sessionID: pause.sessionID } })
+    expect(fake.rpcCalls.at(-1)).toEqual({
+      rpcId: RPC_ID,
+      method: "toggle",
+      input: { sessionID: pause.sessionID },
+      options: { directory: "/project" },
+    })
   })
 
   test("shows a cache-skip notice", async () => {
@@ -190,13 +203,23 @@ describe("Peak Pause desktop GUI", () => {
     await flush()
     fake.commands[0]!.run()
     await flush()
-    expect(fake.rpcCalls.at(-1)).toEqual({ rpcId: RPC_ID, method: "toggle", input: { sessionID: pause.sessionID } })
+    expect(fake.rpcCalls.at(-1)).toEqual({
+      rpcId: RPC_ID,
+      method: "toggle",
+      input: { sessionID: pause.sessionID },
+      options: { directory: "/project" },
+    })
     expect(fake.toasts.at(-1)).toMatchObject({ title: "Peak Pause", variant: "success", duration: 8 })
 
     fake.setRouted(undefined)
     fake.commands[0]!.run()
     await flush()
-    expect(fake.rpcCalls.at(-1)).toEqual({ rpcId: RPC_ID, method: "toggle", input: {} })
+    expect(fake.rpcCalls.at(-1)).toEqual({
+      rpcId: RPC_ID,
+      method: "toggle",
+      input: {},
+      options: { directory: "/project" },
+    })
   })
 
   test("a stale Resume action does not toggle the global switch", async () => {

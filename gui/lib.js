@@ -32,18 +32,21 @@ function parseNotice(value) {
   return { sessionID: value.sessionID, reason: value.reason }
 }
 
-function formatUntil(until, timeZone) {
+function formatUntil(until, format) {
   if (until <= 0) return "off-peak"
-  return new Intl.DateTimeFormat(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZoneName: "short",
-    ...(timeZone === undefined ? {} : { timeZone }),
-  }).format(new Date(until))
+  return typeof format === "function" ? format(until) : String(until)
 }
 
-function pauseToast(pause, timeZone) {
-  return `Peak pricing for ${pause.model}. Paused until ${formatUntil(pause.until, timeZone)}. Run /peak to resume this session.`
+function pauseToast(pause, format) {
+  return `Peak pricing for ${pause.model}. Paused until ${formatUntil(pause.until, format)}. Run /peak to resume this session.`
+}
+
+function errorMessage(error, fallback) {
+  if (error && typeof error === "object" && typeof error.message === "string" && error.message !== "") {
+    return error.message
+  }
+  if (typeof error === "string" && error !== "") return error
+  return fallback
 }
 
 module.exports = {
@@ -55,4 +58,5 @@ module.exports = {
   parseToggleResult,
   parseNotice,
   pauseToast,
+  errorMessage,
 }

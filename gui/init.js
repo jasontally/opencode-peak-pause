@@ -4,23 +4,40 @@ const lib = require("./lib")
 module.exports = plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server")
   const Sessions = ctx.GetService("Sessions")
+  const Composer = ctx.GetService("Composer")
   const Toast = ctx.GetService("Toast")
   const I18n = ctx.GetService("I18n")
+
+  const untilLabel = (ms) => `${I18n.Date(ms, "time")} ${I18n.Date(ms, "timeZone")}`
+  const toastText = (pause) => lib.pauseToast(pause, untilLabel)
 
   const pauses = {}
   let seeded = false
   let sawEvent = false
   let pill
 
-  const rpc = async (method, input) => {
-    const res = await Server.RpcAsync(lib.RPC_ID, method, input)
+  const directoryFor = (sessionID) => {
+    if (sessionID) {
+      const session = Sessions.Get(sessionID)
+      if (session && typeof session.directory === "string" && session.directory !== "") return session.directory
+    }
+    const directory = Composer.Directory()
+    return typeof directory === "string" && directory !== "" ? directory : undefined
+  }
+
+  const rpc = async (method, input, sessionID) => {
+    const directory = directoryFor(sessionID)
+    const res =
+      directory === undefined
+        ? await Server.RpcAsync(lib.RPC_ID, method, input)
+        : await Server.RpcAsync(lib.RPC_ID, method, input, { directory })
     if (!res.ok) {
       const body = res.json
       const message =
         body && typeof body === "object" && typeof body.message === "string"
           ? body.message
           : res.error || res.text || `Peak Pause RPC failed (${res.status}).`
-      throw new Error(message)
+      throw { message }
     }
     const body = res.json
     return body && typeof body === "object" && "output" in body ? body.output : body
@@ -28,7 +45,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
   const toggle = async (sessionID) => {
     try {
-      const result = lib.parseToggleResult(await rpc("toggle", sessionID ? { sessionID } : {}))
+      const result = lib.parseToggleResult(await rpc("toggle", sessionID ? { sessionID } : {}, sessionID))
       Toast.Show({
         title: I18n.T("title"),
         description: result ? result.message : "Peak Pause changed.",
@@ -38,7 +55,7 @@ module.exports = plugin.defineWindow((ctx) => {
     } catch (error) {
       Toast.Show({
         title: I18n.T("title"),
-        description: error instanceof Error ? error.message : "Peak Pause command failed.",
+        description: lib.errorMessage(error, "Peak Pause command failed."),
         variant: "error",
         duration: 10,
       })
@@ -60,7 +77,7 @@ module.exports = plugin.defineWindow((ctx) => {
       if (previous[pause.sessionID]) continue
       Toast.Show({
         title: I18n.T("title"),
-        description: lib.pauseToast(pause),
+        description: toastText(pause),
         duration: 15,
         actions: [
           {
@@ -111,7 +128,7 @@ module.exports = plugin.defineWindow((ctx) => {
       return {
         label: I18n.T("paused"),
         tone: "warning",
-        title: lib.pauseToast(pause),
+        title: toastText(pause),
       }
     },
     run: (props) => {

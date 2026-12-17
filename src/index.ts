@@ -251,9 +251,10 @@ export const Plugin = define({
         Effect.gen(function* () {
           if (!pauses.has(sessionID)) return
           const session = yield* ctx.session.get({ sessionID: Session.ID.make(sessionID) }).pipe(Effect.option)
-          if (Option.isNone(session) || !session.value.title) return
-          const next = pauseTitle(session.value.title, until - (yield* Clock.currentTimeMillis))
-          if (next === session.value.title) return
+          if (Option.isNone(session)) return
+          const current = session.value.title ?? ""
+          const next = pauseTitle(current, until - (yield* Clock.currentTimeMillis))
+          if (next === current) return
           yield* ctx.session
             .update({ sessionID: Session.ID.make(sessionID), title: next })
             .pipe(Effect.catchCause(warning("failed to update the Peak Pause title")))
@@ -265,9 +266,10 @@ export const Plugin = define({
       yield* titleLock.withPermits(1)(
         Effect.gen(function* () {
           const session = yield* ctx.session.get({ sessionID: Session.ID.make(sessionID) }).pipe(Effect.option)
-          if (Option.isNone(session) || !session.value.title) return
-          const next = stripPauseTitle(session.value.title)
-          if (next === session.value.title) return
+          if (Option.isNone(session)) return
+          const current = session.value.title ?? ""
+          const next = stripPauseTitle(current)
+          if (next === current) return
           yield* ctx.session
             .update({ sessionID: Session.ID.make(sessionID), title: next })
             .pipe(Effect.catchCause(warning("failed to restore the Peak Pause title")))

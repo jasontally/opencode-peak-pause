@@ -25,7 +25,7 @@ const MODEL = {
   limit: { context: 1_000_000, input: 1_000_000, output: 100_000 },
 }
 
-function makeHost(queue: Queue.Queue<unknown>, steps?: Queue.Queue<unknown>) {
+function makeHost(queue: Queue.Queue<unknown>, steps?: Queue.Queue<unknown>, initialTitle = "Test session") {
   const store = new Map<string, Json>()
   store.set("settings", { enabled: true })
   store.set("catalog", { at: Date.now(), rules: [RULE] })
@@ -34,7 +34,7 @@ function makeHost(queue: Queue.Queue<unknown>, steps?: Queue.Queue<unknown>) {
   const notices: unknown[] = []
   let handlers: Record<string, (input: unknown) => Effect.Effect<unknown, unknown>> = {}
   const calls = { synthetic: 0, notices: [] as string[] }
-  let title = "Test session"
+  let title = initialTitle
   const commands: Array<{
     name: string
     execute: (input: { sessionID: string; prompt?: { text: string } }) => Effect.Effect<void, never, never>
@@ -215,6 +215,26 @@ describe("Peak Pause lifecycle", () => {
           const state = fake.store.get("session:ses_test") as { deferral?: unknown } | undefined
           expect(state?.deferral).toBeUndefined()
           expect(fake.title()).toBe("Test session")
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    )
+  })
+
+  test("pausing a session without a title still writes and restores the marker", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<unknown>()
+          const fake = makeHost(queue, undefined, "")
+          yield* Plugin.effect(fake.host as never)
+          const fiber = yield* (fake.hooks["model.request"]!(EVENT) as Effect.Effect<void, never, never>).pipe(
+            Effect.forkScoped,
+          )
+          yield* yieldUntil(() => Effect.sync(() => fake.title() !== ""))
+          expect(fake.title()).toStartWith("⏸ ")
+          yield* (fake.handlers().toggle({ sessionID: "ses_test" }) as Effect.Effect<unknown, never, never>)
+          yield* Fiber.join(fiber)
+          expect(fake.title()).toBe("")
         }),
       ).pipe(Effect.provide(TestClock.layer())),
     )

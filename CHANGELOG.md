@@ -9,6 +9,9 @@
 - Update `@opencode/plugin` and `@opencode/schema` to 2.6.0 and require
   OpenCode `>=2.6.0 <3`.
 - Keep server, RPC, TUI, `/peak`, pause indicator, and cache gate behavior.
+- Use Psychoscript `I18n.Date` for toast times instead of `Intl`; scope GUI RPC
+  calls to the session or window workspace directory; write and restore the
+  title marker when a session has no title yet.
 - Remove the Vite GUI build. The GUI toast and pill use the Psychoscript
   `Toast`, `ComposerPill`, `Command`, `Server`, and `I18n` services.
 
