@@ -58,5 +58,3 @@ tmp/
 temp/
 *.tmp
 
-# The GUI bundle is committed on purpose: OpenCode loads
-# ./gui-experimental from dist when the package is installed.

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0
+
+- Move the desktop GUI part to the OpenCode 2.6.0 Psychoscript plugin format:
+  `./gui-experimental` exports `gui/plugin.toml`, and the window code is plain
+  CommonJS in `gui/init.js`. The legacy prebuilt Electron CJS bundle is no
+  longer supported by OpenCode 2.6.0.
+- Update `@opencode/plugin` and `@opencode/schema` to 2.6.0 and require
+  OpenCode `>=2.6.0 <3`.
+- Keep server, RPC, TUI, `/peak`, pause indicator, and cache gate behavior.
+- Remove the Vite GUI build. The GUI toast and pill use the Psychoscript
+  `Toast`, `ComposerPill`, `Command`, `Server`, and `I18n` services.
+
 ## 0.3.2
 
 - A bare `/peak` now enables Peak Pause when it is disabled, then shows status.

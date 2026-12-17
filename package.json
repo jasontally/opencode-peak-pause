@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "name": "opencode-peak-pause",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Park OpenCode model requests during provider peak-pricing windows",
   "type": "module",
   "license": "MIT",
@@ -9,11 +9,11 @@
     ".": "./src/index.ts",
     "./rpc": "./src/rpc.ts",
     "./tui": "./src/tui.tsx",
-    "./gui-experimental": "./dist/gui-experimental.cjs"
+    "./gui-experimental": "./gui/plugin.toml"
   },
   "files": [
     "src",
-    "dist",
+    "gui",
     "README.md",
     "LICENSE",
     "CHANGELOG.md"
@@ -21,14 +21,12 @@
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tui.json && tsc --noEmit -p tsconfig.gui.json",
-    "build:gui": "vite build",
-    "test:mobile": "playwright test --config=playwright.mobile.config.ts",
-    "prepublishOnly": "vite build"
+    "test:mobile": "playwright test --config=playwright.mobile.config.ts"
   },
   "dependencies": {
-    "@opencode/plugin": "2.5.1",
+    "@opencode/plugin": "2.6.0",
     "effect": "4.1.0",
-    "@opencode/schema": "2.5.1"
+    "@opencode/schema": "2.6.0"
   },
   "devDependencies": {
     "@opentui/core": "0.9.9",
@@ -36,8 +34,6 @@
     "@types/bun": "1.4.5",
     "solid-js": "1.9.20",
     "typescript": "7.1.0-beta",
-    "vite": "7.3.8",
-    "vite-plugin-solid": "2.11.17",
     "@playwright/test": "1.66.0"
   },
   "peerDependencies": {
@@ -63,7 +59,7 @@
     "session-title"
   ],
   "engines": {
-    "opencode": ">=2.4.0 <3"
+    "opencode": ">=2.6.0 <3"
   },
   "publishConfig": {
     "access": "public"

@@ -7,8 +7,7 @@
     "noEmit": true,
     "rootDir": "./",
     "types": [
-      "bun",
-      "vite/client"
+      "bun"
     ],
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
@@ -19,14 +18,11 @@
   },
   "include": [
     "src",
-    "test",
-    "vite.config.ts"
+    "test"
   ],
   "exclude": [
     "src/tui.tsx",
-    "src/gui.tsx",
     "test/ui",
-    "test/gui",
     "test/mobile"
   ]
 }

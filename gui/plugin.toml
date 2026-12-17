@@ -1,0 +1,7 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "peak-pause"
+name = "Peak Pause"
+version = "0.4.0"
+contract = "1.21"
+description = "Resume this session, enable if off, or show status during peak pricing."
+capabilities = ["server-write"]

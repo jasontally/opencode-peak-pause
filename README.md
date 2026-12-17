@@ -74,7 +74,9 @@ opencode plugin add github:jasontally/opencode-peak-pause#main
 ```
 
 From a local checkout, add its absolute path to `plugins` and run
-`bun install && bun run build:gui`.
+`bun install`.
+
+Peak Pause 0.4.0 requires OpenCode 2.6.0 or later.
 
 ### Catalog override
 
@@ -156,7 +158,8 @@ The server part follows the core plugin standards. Deviations:
 - `F1` does not apply: the only option is `mode`; no config file.
 - `L2` does not apply: the core `PluginTestLayer` and `PluginHost.make` fixtures
   are not published.
-- The GUI part is experimental and ships as a prebuilt CommonJS bundle.
+- The GUI part is experimental Psychoscript JavaScript in `gui/` with a
+  `plugin.toml` manifest. It requires OpenCode 2.6.0 or later.
 
 ## Develop
 
@@ -164,5 +167,4 @@ The server part follows the core plugin standards. Deviations:
 bun install
 bun test
 bun run typecheck
-bun run build:gui
 ```

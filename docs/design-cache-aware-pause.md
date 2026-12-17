@@ -1,6 +1,6 @@
 # Cache-aware pause design
 
-Status: Phases 1 and 2 implemented through 0.3.2; Phase 3 deferred. Architect
+Status: Phases 1 and 2 implemented; Phase 3 deferred. Architect
 reviews: **approve with findings**. Review 11 covers exact `session.step.ended`
 usage; review 12 covers the phase plan; review 13 covers the implementation.
 No blocker or high finding is open.
