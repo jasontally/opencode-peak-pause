@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1
+
+- Update `@opencode/plugin` and `@opencode/schema` to 2.6.6. The OpenCode 2.6.6 plugin API changes are additive: no server, TUI, RPC, or GUI code changes are required.
+- Keep the Psychoscript manifest `contract = "1.21"` and `server-write` capability; 2.6.6 adds optional `server-rpc` and 1.22 features that this plugin does not need.
+- Verified on OpenCode 2.6.6 TUI and Rune Desktop.
+
 ## 0.4.0
 
 - Move the desktop GUI part to the OpenCode 2.6.0 Psychoscript plugin format:

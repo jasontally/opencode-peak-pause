@@ -76,7 +76,7 @@ opencode plugin add github:jasontally/opencode-peak-pause#main
 From a local checkout, add its absolute path to `plugins` and run
 `bun install`.
 
-Peak Pause 0.4.0 requires OpenCode 2.6.0 or later.
+Peak Pause 0.4.1 requires OpenCode 2.6.0 or later.
 
 ### Catalog override
 
