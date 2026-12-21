@@ -1,27 +1,30 @@
 # Server-RPC cutover plan
 
-Status: waiting for OpenCode version share.
-Applies to: `opencode-peak-pause` and `opencode-tier-guard`.
+Status: Tier Guard completed in 0.4.0 on 2026-12-21. Peak Pause waits for the
+OpenCode version share.
+Applies to: `opencode-peak-pause` (pending). Tier Guard 0.4.0 uses the same
+manifest cutover.
 
 ## Goal
 
-Replace `capabilities = ["server-write"]` and `contract = "1.21"` in both
-`gui/plugin.toml` files with:
+For Peak Pause, replace `capabilities = ["server-write"]` and
+`contract = "1.21"` in `gui/plugin.toml` with:
 
 ```toml
 contract = "1.22"
 capabilities = ["server-rpc"]
 ```
 
-This removes the yellow warning dot from the Desktop trust prompt. The
-capability label becomes "Call server plugin RPC methods". Plugin behavior does
-not change. Both GUI halves call only `Server.RpcAsync` for mutations and
-`Server.OnEvent` for events. They do not call `Server.RequestAsync`,
+Tier Guard made this change in 0.4.0. This removes the yellow warning dot from
+the Desktop trust prompt. The capability label becomes "Call server plugin RPC
+methods". Plugin behavior does not change. Both GUI halves call only
+`Server.RpcAsync` for mutations and `Server.OnEvent` for events. They do not call `Server.RequestAsync`,
 `Server.PairAsync`, `Composer.SendAttachment`, or session-mutating
 `Commands.Run` IDs.
 
 The change removes host support for OpenCode 2.6.0 through 2.6.3. It keeps all
-plugin functionality on OpenCode 2.6.4 and later.
+plugin functionality on OpenCode 2.6.4 and later. Tier Guard 0.4.0 is the
+reference implementation and passed the checks below on 2.6.4 and 2.6.6.
 
 ## Compatibility floor
 
@@ -126,37 +129,37 @@ Do not lower the threshold without a new review record.
 
 ## Work at trigger time
 
-When the automation reports the threshold:
+When the automation reports the threshold for Peak Pause:
 
-1. Update both `gui/plugin.toml` files to `contract = "1.22"` and
+1. Update `opencode-peak-pause/gui/plugin.toml` to `contract = "1.22"` and
    `capabilities = ["server-rpc"]`.
-2. Bump each package to the next breaking 0.x version, for example Peak Pause
-   `0.5.0` and Tier Guard `0.4.0`. Update `package.json`, README version lines,
-   and CHANGELOG entries. State the new minimum OpenCode version, 2.6.4.
+2. Bump Peak Pause to the next breaking 0.x version, for example `0.5.0`.
+   Update `package.json`, the README version line, and the CHANGELOG entry.
+   State the new minimum OpenCode version, 2.6.4, and the least-privilege
+   reason.
 3. Keep `@opencode/plugin` and `@opencode/schema` at 2.6.6 or later as the
-   build and type baseline. Source review of tag `v2.6.4` confirms that the
-   APIs used by both plugins exist there. Add a compatibility check on a 2.6.4
-   host. If that host is not available, pin both SDK packages to 2.6.4, rerun
-   the type check, then restore 2.6.6 after the check.
-4. Validate both manifests against the installed `@opencode/plugin`
+   build and type baseline. Add a compatibility check on a 2.6.4 host. If that
+   host is not available, pin both SDK packages to 2.6.4, rerun the type check,
+   then restore 2.6.6 after the check.
+4. Validate the manifest against the installed `@opencode/plugin`
    `gui-experimental/plugin.schema.json` (2.6.6 or the 2.6.4 fallback pin).
-   Confirm that the schema accepts `contract = "1.22"` and `capabilities = ["server-rpc"]`.
-5. Run both repositories' tests and type checks. Run the TUI Drive tests and
-   the mobile test where present.
-6. Check both plugins in Rune Desktop on 2.6.4 or later. Confirm the trust
-   prompt lists "Call server plugin RPC methods" with a colored dot that is
-   not yellow. Confirm the Resume button, toggle command, and
-   toast work.
-7. Size the change and review input with `/home/jtally/.local/bin/claude-tokens`.
-   Keep input at or below 70k tokens.
-8. Run the Claude Haiku 5.5 review for both repositories. Record verdicts in
+   Confirm that the schema accepts `contract = "1.22"` and
+   `capabilities = ["server-rpc"]`.
+5. Run the Peak Pause tests and type checks. Run the TUI Drive tests and the
+   mobile test.
+6. Check Peak Pause in Rune Desktop on 2.6.4 or later. Confirm the trust prompt
+   lists "Call server plugin RPC methods" with a colored dot that is not
+   yellow. Confirm the Resume button, toggle command, and toast work.
+7. Size the change and review input with
+   `/home/jtally/.local/bin/claude-tokens`. Keep input at or below 70k tokens.
+8. Run the Claude Haiku 5.5 review for Peak Pause. Record the verdict in
    `docs/reviews/arch-review-N.md`. No blocker or high finding ships open.
 9. Add a CHANGELOG notice for users on 2.6.0-2.6.3. State that they must stay
-   on the last compatible plugin release or upgrade OpenCode to 2.6.4. Add an
-   npm deprecation message to the old release if needed. Add a README note.
-10. Run `npm publish --dry-run` for both packages. Run `npm login` first if npm
-    auth is stale. Stage and publish the packages. Create git tags for the new
-    versions.
+   on the last compatible Peak Pause release or upgrade OpenCode to 2.6.4. Add
+   an npm deprecation message to the old release if needed. Add a README note.
+10. Run `npm publish --dry-run` for Peak Pause. Run `npm login` first if npm
+    auth is stale. Stage and publish the package. Create a git tag for the new
+    version.
 11. Rollback path: unpublish or deprecate only if the release breaks 2.6.4+
     hosts. To restore 2.6.0-2.6.3 support, revert the manifest capability and
     contract, bump the next patch version, and publish again. Do not reuse a
@@ -169,10 +172,10 @@ Trigger: daily at 13:00 UTC.
 Action: Code Mode script that reads
 `https://api.npmjs.org/versions/%40opencode%2Fcli/last-week`.
 
-The script stores the last share, target metadata, and pending crossing date.
-It sends the cutover prompt to the creating session after two qualifying runs
-on adjacent dates. It stops after it sends the prompt. It does not edit files
-by itself. It rejects responses over 2 MiB after it reads the body text. It has
+The script targets Peak Pause only. It stores the last share, target metadata,
+and pending crossing date. It sends the Peak Pause cutover prompt to the
+creating session after two qualifying runs on adjacent dates. It stops after it
+sends the prompt. It does not edit files by itself. It rejects responses over 2 MiB after it reads the body text. It has
 no abort timeout, because the Code Mode runtime has no timer support and does
 not provide `AbortSignal`. This is acceptable for a daily read of the public
 npm endpoint. If the endpoint stalls, move the check to a shell command with a
