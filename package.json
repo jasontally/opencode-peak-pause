@@ -5,6 +5,10 @@
   "description": "Park OpenCode model requests during provider peak-pricing windows",
   "type": "module",
   "license": "MIT",
+  "author": {
+    "name": "Jason Tally",
+    "url": "https://jasontally.com"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./rpc": "./src/rpc.ts",
